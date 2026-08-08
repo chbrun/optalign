@@ -1,0 +1,42 @@
+# optalign configuration example.
+# Copy this file to config/config.yaml (or any path of your choice) and adjust
+# the values below to match your setup. No path or device name is hardcoded
+# in the code: this file is the single source of truth for hardware and
+# threshold parameters.
+
+astap:
+  # Path to the ASTAP CLI binary.
+  binary_path: /opt/astap/astap
+  # Path to the ASTAP star index directory (offline, no network required).
+  index_path: /opt/astap/data
+  # Solve timeout, in seconds.
+  timeout: 30
+  # Number of retries on a transient solve failure.
+  retries: 2
+
+indi:
+  server_host: localhost
+  server_port: 7624
+  # INDI device name for the main imaging camera.
+  imager_device: "CCD Imager"
+  # INDI device name for the guide camera.
+  guide_device: "CCD Guide"
+
+optics:
+  imager:
+    focal_length_mm: 750
+    pixel_size_um: 3.76
+  guide:
+    focal_length_mm: 175
+    pixel_size_um: 2.9
+
+alignment:
+  # Alignment is considered reached when the correction distance is below
+  # this threshold.
+  tolerance_arcmin: 5.0
+  # Refresh interval for the guide-train solving loop, in seconds.
+  refresh_interval_s: 3
+
+storage:
+  # Folder for temporary FITS captured during acquisition (auto-cleaned).
+  temp_fits_dir: /tmp/optalign

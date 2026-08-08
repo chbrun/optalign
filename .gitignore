@@ -216,3 +216,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# optalign: temporary FITS captures and user-local config
+# (tests/fixtures/*.fits are reference data and are intentionally tracked)
+captures/
+*.fits.tmp
+config/config.yaml
+
