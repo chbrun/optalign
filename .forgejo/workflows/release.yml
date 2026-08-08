@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# Runner Forgejo host (FreeBSD, pas de Docker) : on evite les actions JS
+# classiques (actions/checkout) qui supposent Node.js et des binaires
+# Linux/macOS/Windows non fournis pour FreeBSD. Checkout et publication
+# sont geres a la main via git/curl, comme dans ci.yml.
+jobs:
+  publish-github:
+    runs-on: default
+    steps:
+      - name: Checkout
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          # Full (non-shallow) fetch: the GitHub mirror needs the complete
+          # main history, not just the tagged commit.
+          git init -q
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -c http.extraheader="Authorization: Bearer ${GITEA_TOKEN}" \
+            fetch origin main:refs/heads/main
+          git -c http.extraheader="Authorization: Bearer ${GITEA_TOKEN}" \
+            fetch --tags origin
+          git checkout -q main
+
+      - name: Push to GitHub mirror
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          set -e
+          git remote add github "https://${GH_TOKEN}@github.com/chbrun/optalign.git"
+          git push github HEAD:main
+          git push github --tags
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          curl -sf -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/chbrun/optalign/releases" \
+            -d "{\"tag_name\":\"${TAG}\",\"name\":\"${TAG}\",\"generate_release_notes\":true}"
