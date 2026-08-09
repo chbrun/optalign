@@ -188,8 +188,6 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
 
     def serverConnected(self) -> None:
         self._connected_event.set()
-        for name in self._device_names.values():
-            self.connectDevice(name)
 
     def serverDisconnected(self, code: int) -> None:
         # Fired on pyindi-client's own event thread, so blocking here with the
@@ -201,9 +199,15 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         self._reconnect()
 
     def newDevice(self, base_device: PyIndi.BaseDevice) -> None:
-        role = self._role_for_device(base_device.getDeviceName())
+        device_name = base_device.getDeviceName()
+        role = self._role_for_device(device_name)
         if role is not None:
             self._devices[role] = base_device
+            # Only connectDevice() once the server has actually announced this
+            # device — calling it eagerly from serverConnected() races against
+            # indiserver streaming device definitions and fails with "Unable
+            # to find driver ...".
+            self.connectDevice(device_name)
 
     def newProperty(self, prop) -> None:
         role = self._role_for_device(prop.getDeviceName())

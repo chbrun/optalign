@@ -140,6 +140,22 @@ def test_connect_success(client, monkeypatch):
     assert client.is_device_ready("guide")
 
 
+def test_connect_device_only_called_after_device_announced(client, monkeypatch):
+    # Regression test: connectDevice() must not be called eagerly from
+    # serverConnected(), since indiserver announces devices (newDevice)
+    # asynchronously after the socket connects — calling it too early races
+    # against that and fails with "Unable to find driver ...".
+    monkeypatch.setattr(client, "connectServer", lambda: True)
+    calls = []
+    monkeypatch.setattr(client, "connectDevice", lambda name: calls.append(name))
+
+    client.serverConnected()
+    assert calls == []
+
+    client.newDevice(FakeDevice(IMAGER_NAME))
+    assert calls == [IMAGER_NAME]
+
+
 def test_connect_server_unreachable_raises_immediately(client, monkeypatch):
     monkeypatch.setattr(client, "connectServer", lambda: False)
 
