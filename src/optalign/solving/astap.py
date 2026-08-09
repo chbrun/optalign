@@ -31,6 +31,7 @@ def solve(
     fits_path: str | Path,
     *,
     astap_binary: str | Path = "astap",
+    index_path: str | Path | None = None,
     ra_hint: float | None = None,
     dec_hint: float | None = None,
     radius_hint: float | None = None,
@@ -39,6 +40,11 @@ def solve(
     backoff_seconds: float = 1.0,
 ) -> SolveResult:
     """Plate-solve ``fits_path`` with ASTAP.
+
+    ``index_path`` points ASTAP at a star database directory via its ``-d``
+    switch (see ``astap -h``). Leave it unset to let ASTAP fall back to its
+    own default search paths (``/opt/astap``, then
+    ``/usr/share/astap/data/``).
 
     ``ra_hint``/``dec_hint`` are in degrees (ICRS), consistent with the rest
     of this codebase; they are converted to the hours/south-pole-distance
@@ -56,7 +62,7 @@ def solve(
     if shutil.which(str(astap_binary)) is None:
         return _failure(f"ASTAP binary not found or not executable: {astap_binary}")
 
-    cmd = _build_command(astap_binary, fits_path, ra_hint, dec_hint, radius_hint)
+    cmd = _build_command(astap_binary, fits_path, index_path, ra_hint, dec_hint, radius_hint)
     ini_path = fits_path.with_suffix(".ini")
 
     last_error = "unknown error"
@@ -89,11 +95,14 @@ def solve(
 def _build_command(
     astap_binary: str | Path,
     fits_path: Path,
+    index_path: str | Path | None,
     ra_hint: float | None,
     dec_hint: float | None,
     radius_hint: float | None,
 ) -> list[str]:
     cmd = [str(astap_binary), "-f", str(fits_path)]
+    if index_path is not None:
+        cmd += ["-d", str(index_path)]
     if ra_hint is not None:
         cmd += ["-ra", f"{ra_hint / 15:.6f}"]
     if dec_hint is not None:

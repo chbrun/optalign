@@ -5,10 +5,14 @@
 # threshold parameters.
 
 astap:
-  # Path to the ASTAP CLI binary.
-  binary_path: /opt/astap/astap
+  # Path to the ASTAP CLI binary. On Arch Linux with the AUR `astap-cli`
+  # package this is /opt/astap-cli/astap-cli, not the Debian-package default
+  # of /opt/astap/astap.
+  binary_path: /opt/astap-cli/astap-cli
   # Path to the ASTAP star index directory (offline, no network required).
-  index_path: /opt/astap/data
+  # With the AUR star-db packages (e.g. d50-star-db-astap) this is /opt/astap
+  # directly, with no "data" subfolder.
+  index_path: /opt/astap
   # Solve timeout, in seconds.
   timeout: 30
   # Number of retries on a transient solve failure.

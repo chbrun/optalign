@@ -77,6 +77,35 @@ def test_solve_success_parses_wcs_and_metrics(tmp_path, monkeypatch):
     assert result.wcs.wcs.ctype[0] == "RA---TAN"
 
 
+def test_solve_passes_index_path_via_d_switch(tmp_path, monkeypatch):
+    calls = []
+
+    def recording_run(cmd, **kwargs):
+        calls.append(cmd)
+        return _fake_run(SUCCESS_INI)(cmd, **kwargs)
+
+    monkeypatch.setattr(astap.subprocess, "run", recording_run)
+
+    astap.solve(tmp_path / "guide.fits", index_path="/opt/astap-cli/data")
+
+    cmd = calls[0]
+    assert cmd[cmd.index("-d") + 1] == "/opt/astap-cli/data"
+
+
+def test_solve_omits_d_switch_when_index_path_not_given(tmp_path, monkeypatch):
+    calls = []
+
+    def recording_run(cmd, **kwargs):
+        calls.append(cmd)
+        return _fake_run(SUCCESS_INI)(cmd, **kwargs)
+
+    monkeypatch.setattr(astap.subprocess, "run", recording_run)
+
+    astap.solve(tmp_path / "guide.fits")
+
+    assert "-d" not in calls[0]
+
+
 def test_solve_no_match_returns_failure_without_retry(tmp_path, monkeypatch):
     calls = []
 
