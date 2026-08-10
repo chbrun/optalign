@@ -237,6 +237,13 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
             self._device_ready[role].set()
         elif device_name == self._mount_device and prop.getName() == "EQUATORIAL_EOD_COORD":
             self._mount_ready.set()
+            # The server sends the *current* value with this initial "def" event
+            # (e.g. the mount already finished slewing before we connected) — if
+            # we only captured RA/Dec from updateProperty(), a mount that never
+            # moves again after connect would leave get_mount_radec_deg()
+            # stuck at None forever.
+            if prop.getType() == PyIndi.INDI_NUMBER:
+                self._update_mount_radec(prop)
 
     def updateProperty(self, prop) -> None:
         device_name = prop.getDeviceName()

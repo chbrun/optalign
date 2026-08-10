@@ -72,11 +72,12 @@ class FakeBlob:
 
 
 class FakeProperty:
-    def __init__(self, device_name: str, name: str, prop_type=None, blob=None):
+    def __init__(self, device_name: str, name: str, prop_type=None, blob=None, number=None):
         self._device_name = device_name
         self._name = name
         self._type = prop_type
         self._blob = blob
+        self._number = number
 
     def getDeviceName(self) -> str:
         return self._device_name
@@ -89,6 +90,9 @@ class FakeProperty:
 
     def getBLOB(self):
         return self._blob
+
+    def getNumber(self):
+        return self._number
 
 
 def _fits_bytes(focal_length_mm: float | None = None, pixel_size_um: float | None = None) -> bytes:
@@ -154,6 +158,30 @@ def test_connect_device_only_called_after_device_announced(client, monkeypatch):
 
     client.newDevice(FakeDevice(IMAGER_NAME))
     assert calls == [IMAGER_NAME]
+
+
+def test_mount_radec_captured_from_initial_property_event(tmp_path):
+    # Regression test: a mount that finished slewing *before* the client
+    # connects delivers its current RA/Dec with the initial "def" event
+    # (newProperty()), not a later updateProperty() — capturing the value
+    # only in updateProperty() left get_mount_radec_deg() stuck at None for
+    # a mount that never moves again after connect.
+    client = INDIAcquisitionClient(
+        server_host="localhost",
+        server_port=7624,
+        imager_device=IMAGER_NAME,
+        guide_device=GUIDE_NAME,
+        temp_fits_dir=tmp_path,
+        mount_device="Mount",
+    )
+    assert client.get_mount_radec_deg() is None
+
+    coord = FakeNumberVector([10.0, 20.0], name="EQUATORIAL_EOD_COORD")
+    prop = FakeProperty("Mount", "EQUATORIAL_EOD_COORD", PyIndi.INDI_NUMBER, number=coord)
+
+    client.newProperty(prop)
+
+    assert client.get_mount_radec_deg() == pytest.approx((150.0, 20.0))
 
 
 def test_connect_server_unreachable_raises_immediately(client, monkeypatch):
