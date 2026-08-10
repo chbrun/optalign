@@ -1,0 +1,260 @@
+"""Alignment loop: solve the imager on request, the guide train on a loop.
+
+Engine layer: depends only on ``solving`` and ``geometry`` (pure/subprocess)
+plus the structural ``AcquisitionPort`` from ``core/models.py`` — never on
+``PyIndi`` or a GUI toolkit, so any façade (the current Ekos/INDI one, or a
+future NINA one) can drive this class unchanged. See "Architecture: engine
+vs. façade layers" in ``CLAUDE.md``.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+
+from astropy.io import fits
+from astropy.wcs import WCS
+
+from optalign.core.models import AcquisitionPort, SolveFn, State, StateMachineConfig
+from optalign.geometry.alignment import AlignmentResult, compute_alignment_vector
+from optalign.solving import astap
+from optalign.solving.models import SolveResult
+
+logger = logging.getLogger(__name__)
+
+
+class StateMachine:
+    """Drives the imager/guide alignment loop.
+
+    The imaging train only re-solves on explicit :meth:`request_imager_solve`
+    calls; the guide train re-solves continuously once
+    :meth:`start_guide_loop` is called, respecting ``refresh_interval_s``
+    without ever overlapping with another in-flight solve (imager or guide).
+
+    Connection lifecycle (``acquisition.connect()``/``disconnect()``) is the
+    caller's responsibility, not this class's.
+    """
+
+    def __init__(
+        self,
+        *,
+        acquisition: AcquisitionPort,
+        config: StateMachineConfig,
+        solve_fn: SolveFn = astap.solve,
+    ) -> None:
+        self._acquisition = acquisition
+        self._config = config
+        self._solve_fn = solve_fn
+
+        self._lock = threading.RLock()
+        self._solve_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._guide_thread: threading.Thread | None = None
+
+        self._state = State.IDLE
+        self._imager_wcs: WCS | None = None
+        self._last_guide_wcs: WCS | None = None
+        self._last_guide_shape: tuple[int, int] | None = None
+        self._last_guide_radec: tuple[float, float] | None = None
+        self._last_alignment: AlignmentResult | None = None
+        self._last_error: str | None = None
+
+    # -- read-only state ----------------------------------------------------
+
+    @property
+    def state(self) -> State:
+        with self._lock:
+            return self._state
+
+    @property
+    def last_alignment(self) -> AlignmentResult | None:
+        with self._lock:
+            return self._last_alignment
+
+    @property
+    def last_error_message(self) -> str | None:
+        with self._lock:
+            return self._last_error
+
+    @property
+    def has_imager_solve(self) -> bool:
+        with self._lock:
+            return self._imager_wcs is not None
+
+    def is_guide_loop_running(self) -> bool:
+        return self._guide_thread is not None and self._guide_thread.is_alive()
+
+    # -- imager (on request only) --------------------------------------------
+
+    def request_imager_solve(self) -> SolveResult:
+        """Capture and solve the imager train once, blind (no RA/Dec hint).
+
+        On success, caches the resulting WCS as the new alignment target and
+        immediately recomputes the alignment against the last cached guide
+        result, if any. On failure, the previously cached imager WCS (if
+        any) is left untouched.
+        """
+        with self._solve_lock:
+            self._set_state(State.SOLVING_IMAGER)
+            try:
+                capture = self._acquisition.capture(
+                    "imager", self._config.imager_capture, timeout=self._config.capture_timeout_s
+                )
+            except Exception as exc:  # noqa: BLE001 — capture boundary must never crash the caller
+                self._record_error(f"imager capture failed: {exc}")
+                return _failed_solve(f"imager capture failed: {exc}")
+
+            result = self._solve_fn(
+                capture.fits_path,
+                astap_binary=self._config.astap_binary,
+                index_path=self._config.astap_index_path,
+                timeout=self._config.astap_timeout_s,
+                retries=self._config.astap_retries,
+                backoff_seconds=self._config.astap_backoff_s,
+            )
+            if not result.success:
+                self._record_error(f"imager solve failed: {result.error_message}")
+                return result
+
+            with self._lock:
+                self._imager_wcs = result.wcs
+                self._last_error = None
+            self._recompute_alignment()
+            return result
+
+    # -- guide loop -----------------------------------------------------------
+
+    def start_guide_loop(self) -> None:
+        """Start the background guide-solving loop. Idempotent."""
+        if self.is_guide_loop_running():
+            return
+        self._stop_event.clear()
+        self._guide_thread = threading.Thread(target=self._guide_loop_worker, daemon=True)
+        self._guide_thread.start()
+
+    def stop_guide_loop(self, join_timeout: float = 5.0) -> None:
+        """Stop the background guide loop and wait for it to finish."""
+        self._stop_event.set()
+        if self._guide_thread is not None:
+            self._guide_thread.join(join_timeout)
+            self._guide_thread = None
+        self._set_state(State.IDLE)
+
+    def _guide_loop_worker(self) -> None:
+        while not self._stop_event.is_set():
+            start = time.monotonic()
+            try:
+                self._run_guide_iteration()
+            except Exception:
+                logger.exception("unexpected error in guide loop iteration")
+                self._record_error("unexpected internal error (see logs)")
+            elapsed = time.monotonic() - start
+            remaining = max(0.0, self._config.refresh_interval_s - elapsed)
+            self._stop_event.wait(remaining)
+
+    def _run_guide_iteration(self) -> None:
+        with self._solve_lock:
+            self._set_state(State.SOLVING_GUIDE_LOOP)
+
+            mount_radec = self._acquisition.get_mount_radec_deg()
+            with self._lock:
+                fallback_radec = self._last_guide_radec
+            ra_hint, dec_hint = mount_radec or fallback_radec or (None, None)
+
+            try:
+                capture = self._acquisition.capture(
+                    "guide", self._config.guide_capture, timeout=self._config.capture_timeout_s
+                )
+            except Exception as exc:  # noqa: BLE001 — capture boundary must never crash the loop
+                self._record_error(f"guide capture failed: {exc}")
+                return
+
+            result = self._solve_fn(
+                capture.fits_path,
+                astap_binary=self._config.astap_binary,
+                index_path=self._config.astap_index_path,
+                ra_hint=ra_hint,
+                dec_hint=dec_hint,
+                radius_hint=self._config.guide_solve_radius_hint_deg,
+                timeout=self._config.astap_timeout_s,
+                retries=self._config.astap_retries,
+                backoff_seconds=self._config.astap_backoff_s,
+            )
+            if not result.success:
+                self._record_error(f"guide solve failed: {result.error_message}")
+                return
+
+            naxis1, naxis2 = _read_naxis(capture.fits_path)
+            with self._lock:
+                self._last_guide_wcs = result.wcs
+                self._last_guide_shape = (naxis1, naxis2)
+                self._last_guide_radec = (result.ra_deg, result.dec_deg)
+
+            self._recompute_alignment()
+
+    # -- alignment recomputation ------------------------------------------------
+
+    def _recompute_alignment(self) -> None:
+        """Recompute the alignment from the latest cached imager/guide results.
+
+        Called after either a successful imager re-solve or a successful
+        guide iteration, so the displayed correction is never stale by more
+        than one solve on either side.
+        """
+        with self._lock:
+            imager_wcs = self._imager_wcs
+            guide_wcs = self._last_guide_wcs
+            guide_shape = self._last_guide_shape
+
+        if imager_wcs is None:
+            self._record_error("no imager solve yet; call request_imager_solve() first")
+            return
+        if guide_wcs is None or guide_shape is None:
+            # Imager just solved but the guide train hasn't produced a result
+            # yet — not an error, just nothing to compute yet.
+            self._set_state(State.IDLE)
+            return
+
+        alignment = compute_alignment_vector(
+            imager_wcs=imager_wcs,
+            guide_wcs=guide_wcs,
+            guide_image_shape=guide_shape,
+            tolerance_arcmin=self._config.tolerance_arcmin,
+        )
+        with self._lock:
+            self._last_alignment = alignment
+            self._last_error = None
+            self._state = State.ALIGNED if alignment.in_tolerance else State.MISALIGNED
+
+    # -- state bookkeeping ------------------------------------------------------
+
+    def _set_state(self, state: State) -> None:
+        with self._lock:
+            self._state = state
+
+    def _record_error(self, message: str) -> None:
+        logger.warning(message)
+        with self._lock:
+            self._last_error = message
+            self._state = State.ERROR
+
+
+def _read_naxis(fits_path: Path) -> tuple[int, int]:
+    """Read ``(NAXIS1, NAXIS2)`` — width, height — from a FITS primary header."""
+    with fits.open(fits_path) as hdul:
+        header = hdul[0].header
+    return int(header["NAXIS1"]), int(header["NAXIS2"])
+
+
+def _failed_solve(error_message: str) -> SolveResult:
+    return SolveResult(
+        success=False,
+        wcs=None,
+        ra_deg=None,
+        dec_deg=None,
+        orientation_deg=None,
+        pixel_scale_arcsec=None,
+        error_message=error_message,
+    )
