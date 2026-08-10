@@ -80,16 +80,20 @@ def _render_config_section() -> None:
 def _render_connection_section() -> None:
     st.subheader("Connection")
     app_config: AppConfig | None = st.session_state.get("app_config")
-    connected: bool = st.session_state["connected"]
+    connected_before_click: bool = st.session_state["connected"]
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Connect", disabled=app_config is None or connected):
+        if st.button("Connect", disabled=app_config is None or connected_before_click):
             _handle_connect(app_config)
     with col2:
-        if st.button("Disconnect", disabled=not connected):
+        if st.button("Disconnect", disabled=not connected_before_click):
             _handle_disconnect()
 
+    # Re-read after the button handlers above, which may have just mutated
+    # it — using the value captured before the click would show stale
+    # ("Not connected.") status on the very rerun where it actually changed.
+    connected = st.session_state["connected"]
     if connected:
         st.caption("Connected.")
     elif app_config is None:
@@ -259,16 +263,25 @@ def _render_actions_section() -> None:
         else:
             st.error(f"Imager solve failed: {result.error_message}")
 
-    loop_running = machine is not None and machine.is_guide_loop_running()
+    # Start/Stop are rendered in the same pass, so whichever button is drawn
+    # first can never reflect a click the *other* one just handled — e.g.
+    # clicking "Stop loop" (col2) can't retroactively un-disable "Start
+    # loop" (col1), which was already drawn earlier in this same script
+    # run. st.rerun() sidesteps this by forcing an immediate fresh render
+    # where both buttons' disabled state reflects the true post-click
+    # StateMachine state.
     col1, col2 = st.columns(2)
     with col1:
+        loop_running = machine is not None and machine.is_guide_loop_running()
         start_disabled = machine is None or loop_running or not machine.has_imager_solve
         if st.button("Start loop", disabled=start_disabled):
             machine.start_guide_loop()
+            st.rerun()
     with col2:
         if st.button("Stop loop", disabled=not loop_running):
             with st.spinner("Stopping loop..."):
                 machine.stop_guide_loop(join_timeout=5.0)
+            st.rerun()
 
     if machine is not None and not machine.has_imager_solve:
         st.caption("No imager solve yet — click 're-solve imager' before starting the loop.")
