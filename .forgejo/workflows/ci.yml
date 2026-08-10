@@ -45,6 +45,11 @@ jobs:
           # headers/toolchain, which this runner doesn't have. Tests that
           # depend on it already skip gracefully on their own
           # (pytest.importorskip("PyIndi", ...)) -- see tests/test_indi_client.py.
+          # No [gui] extra either: only gui/streamlit_app.py imports
+          # streamlit, no test does, and streamlit drags in a pyarrow build
+          # with no prebuilt wheel on this FreeBSD runner (see CI discussion,
+          # 2026-08-10). ruff still lints streamlit_app.py fine -- it's
+          # AST-based, not a runtime import.
           pip install -v -e . "pytest>=8.0" "ruff>=0.6"
 
       - name: Lint (ruff)

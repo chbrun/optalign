@@ -27,11 +27,16 @@ validation notes from each phase.
 ## Installation
 
 ```bash
-pip install -e ".[indi]"
+pip install -e ".[gui,indi]"
 ```
 
-Drop the `[indi]` extra to install without `pyindi-client` (e.g. for running
-the test suite on a machine with no INDI stack).
+- `[gui]` pulls in `streamlit` (and its `pyarrow` dependency), needed to run
+  the app itself.
+- `[indi]` pulls in `pyindi-client`, needed for live acquisition.
+
+Both are optional: the engine (solving/geometry/core) and its test suite
+need neither, e.g. for running the test suite on a machine with no INDI
+stack, or on a platform with no prebuilt `pyarrow` wheel.
 
 ## Configuration
 

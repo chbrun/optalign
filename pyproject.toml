@@ -20,11 +20,16 @@ dependencies = [
     "astropy>=6.0",
     "matplotlib>=3.8",
     "pyyaml>=6.0",
-    "streamlit>=1.30",
 ]
 
 [project.optional-dependencies]
 indi = ["pyindi-client>=2.1.4"]
+# Only gui/streamlit_app.py imports streamlit; the pure engine/façade-helper
+# modules (gui/rendering.py, gui/snapshot.py) and the whole test suite never
+# do, so this stays optional the same way pyindi-client does — pulling it in
+# also drags a full pyarrow build on platforms with no prebuilt wheel (e.g.
+# the FreeBSD CI runner), which is unnecessary weight for running tests.
+gui = ["streamlit>=1.30"]
 
 [dependency-groups]
 dev = [
