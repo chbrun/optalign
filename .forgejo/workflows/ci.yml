@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+
+# Runner Forgejo host (FreeBSD, pas de Docker) : on evite les actions JS
+# classiques (actions/checkout, actions/setup-python) qui supposent Node.js
+# et des binaires Linux/macOS/Windows non fournis pour FreeBSD. Checkout et
+# environnement Python sont geres a la main via git/pip, comme dans
+# release.yml.
+jobs:
+  test:
+    runs-on: default
+    steps:
+      - name: Checkout
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git init -q
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -c http.extraheader="Authorization: Bearer ${GITEA_TOKEN}" \
+            fetch origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - name: Set up virtualenv
+        run: |
+          set -e
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          # No [indi] extra here: pyindi-client needs the INDI
+          # headers/toolchain, which this runner doesn't have. Tests that
+          # depend on it already skip gracefully on their own
+          # (pytest.importorskip("PyIndi", ...)) -- see tests/test_indi_client.py.
+          pip install -e . "pytest>=8.0" "ruff>=0.6"
+
+      - name: Lint (ruff)
+        run: |
+          set -e
+          . .venv/bin/activate
+          ruff check .
+
+      - name: Test (pytest)
+        run: |
+          set -e
+          . .venv/bin/activate
+          pytest
