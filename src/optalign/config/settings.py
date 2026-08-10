@@ -112,6 +112,58 @@ def load_config(path: str | Path) -> AppConfig:
         raise ConfigError(f"malformed config in '{path}': {exc}") from exc
 
 
+def save_config(app_config: AppConfig, path: str | Path) -> None:
+    """Write ``app_config`` back to YAML, in the same shape :func:`load_config` reads.
+
+    Round-trips through the same nested-mapping structure as
+    ``config/example.yaml`` so the saved file stays hand-editable.
+    """
+    data: dict[str, Any] = {
+        "astap": {
+            "binary_path": app_config.astap.binary_path,
+            "index_path": app_config.astap.index_path,
+            "timeout": app_config.astap.timeout,
+            "retries": app_config.astap.retries,
+            "backoff_s": app_config.astap.backoff_s,
+        },
+        "indi": {
+            "server_host": app_config.indi.server_host,
+            "server_port": app_config.indi.server_port,
+            "imager_device": app_config.indi.imager_device,
+            "guide_device": app_config.indi.guide_device,
+            "mount_device": app_config.indi.mount_device,
+        },
+        "capture": {
+            role: {
+                "exposure_s": app_config.capture[role].exposure_s,
+                "gain": app_config.capture[role].gain,
+                "bin_x": app_config.capture[role].bin_x,
+                "bin_y": app_config.capture[role].bin_y,
+            }
+            for role in _ROLES
+        },
+        "optics": {
+            role: {
+                "focal_length_mm": app_config.optics[role].focal_length_mm,
+                "pixel_size_um": app_config.optics[role].pixel_size_um,
+            }
+            for role in _ROLES
+        },
+        "alignment": {
+            "tolerance_arcmin": app_config.alignment.tolerance_arcmin,
+            "refresh_interval_s": app_config.alignment.refresh_interval_s,
+            "guide_solve_radius_hint_deg": app_config.alignment.guide_solve_radius_hint_deg,
+        },
+        "storage": {
+            "temp_fits_dir": str(app_config.temp_fits_dir),
+        },
+    }
+    try:
+        Path(path).write_text(yaml.safe_dump(data, sort_keys=False))
+    except OSError as exc:
+        raise ConfigError(f"could not write config file '{path}': {exc}") from exc
+
+
 def _build_app_config(data: dict[str, Any]) -> AppConfig:
     astap_data = _require(data, "astap", "")
     indi_data = _require(data, "indi", "")

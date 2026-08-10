@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from optalign.acquisition.models import CaptureSettings, OpticsFallback
-from optalign.config.settings import ConfigError, load_config
+from optalign.config.settings import ConfigError, load_config, save_config
 from optalign.core.models import StateMachineConfig
 
 FULL_YAML = """
@@ -194,3 +194,41 @@ def test_load_config_section_not_a_mapping_raises_config_error(tmp_path):
     )
     with pytest.raises(ConfigError, match="must be a YAML mapping"):
         load_config(_write(tmp_path, broken))
+
+
+def test_save_config_round_trips_full_config(tmp_path):
+    original = load_config(_write(tmp_path, FULL_YAML))
+
+    saved_path = tmp_path / "saved.yaml"
+    save_config(original, saved_path)
+    reloaded = load_config(saved_path)
+
+    assert reloaded == original
+
+
+def test_save_config_round_trips_minimal_config_defaults(tmp_path):
+    original = load_config(_write(tmp_path, MINIMAL_YAML))
+
+    saved_path = tmp_path / "saved.yaml"
+    save_config(original, saved_path)
+    reloaded = load_config(saved_path)
+
+    assert reloaded == original
+
+
+def test_save_config_produces_hand_editable_yaml(tmp_path):
+    original = load_config(_write(tmp_path, FULL_YAML))
+    saved_path = tmp_path / "saved.yaml"
+
+    save_config(original, saved_path)
+
+    text = saved_path.read_text()
+    assert "binary_path: /opt/astap-cli/astap-cli" in text
+    assert "tolerance_arcmin: 5.0" in text
+
+
+def test_save_config_missing_directory_raises_config_error(tmp_path):
+    original = load_config(_write(tmp_path, MINIMAL_YAML))
+
+    with pytest.raises(ConfigError, match="could not write"):
+        save_config(original, tmp_path / "no_such_dir" / "saved.yaml")

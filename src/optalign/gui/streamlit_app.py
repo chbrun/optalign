@@ -8,6 +8,8 @@ user actions through the engine's existing public API.
 
 from __future__ import annotations
 
+import dataclasses
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -18,7 +20,14 @@ from astropy.io import fits
 
 from optalign.acquisition.indi_client import INDIAcquisitionClient, INDIConnectionError
 from optalign.acquisition.models import CaptureSettings
-from optalign.config.settings import AppConfig, ConfigError, load_config
+from optalign.config.settings import (
+    AlignmentConfig,
+    AppConfig,
+    CaptureConfig,
+    ConfigError,
+    load_config,
+    save_config,
+)
 from optalign.core.models import State, StateMachineConfig
 from optalign.core.state_machine import StateMachine
 from optalign.gui import rendering
@@ -222,12 +231,48 @@ def _render_settings_form() -> None:
                 refresh_interval_s=refresh_interval_s,
                 guide_solve_radius_hint_deg=defaults.guide_solve_radius_hint_deg,
             )
-            _apply_settings(new_config)
+            # Keep app_config in sync with what was just applied, so a
+            # subsequent "Save settings" persists these values rather than
+            # whatever was originally loaded from disk.
+            new_app_config = dataclasses.replace(
+                app_config,
+                capture={
+                    "imager": CaptureConfig(
+                        exposure_s=imager_exposure,
+                        gain=imager_gain or None,
+                        bin_x=int(imager_bin),
+                        bin_y=int(imager_bin),
+                    ),
+                    "guide": CaptureConfig(
+                        exposure_s=guide_exposure,
+                        gain=guide_gain or None,
+                        bin_x=int(guide_bin),
+                        bin_y=int(guide_bin),
+                    ),
+                },
+                alignment=AlignmentConfig(
+                    tolerance_arcmin=tolerance_arcmin,
+                    refresh_interval_s=refresh_interval_s,
+                    guide_solve_radius_hint_deg=app_config.alignment.guide_solve_radius_hint_deg,
+                ),
+            )
+            _apply_settings(new_config, new_app_config)
+
+    if st.button("Save settings to file"):
+        try:
+            save_config(
+                st.session_state.get("app_config") or app_config, st.session_state["config_path"]
+            )
+        except ConfigError as exc:
+            st.error(f"Failed to save config: {exc}")
+        else:
+            st.success(f"Settings saved to {st.session_state['config_path']}")
 
 
-def _apply_settings(new_config: StateMachineConfig) -> None:
+def _apply_settings(new_config: StateMachineConfig, new_app_config: AppConfig) -> None:
     client: INDIAcquisitionClient | None = st.session_state.get("acquisition_client")
     st.session_state["state_machine_config"] = new_config
+    st.session_state["app_config"] = new_app_config
 
     if client is None:
         st.info("Settings saved — will be used once connected.")
