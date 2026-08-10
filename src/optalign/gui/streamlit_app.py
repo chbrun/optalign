@@ -319,10 +319,14 @@ def _render_alignment_panel() -> None:
         st.error(error)
 
     if guide_path is not None and guide_path.exists():
-        image = fits.getdata(guide_path)
-        fig = rendering.build_guide_figure(image, alignment)
-        st.pyplot(fig)
-        plt.close(fig)
+        try:
+            image = fits.getdata(guide_path)
+            fig = rendering.build_guide_figure(image, alignment)
+        except Exception as exc:  # noqa: BLE001 — a corrupted FITS must not break the fragment
+            st.error(f"Could not render guide image: {exc}")
+        else:
+            st.pyplot(fig)
+            plt.close(fig)
     else:
         st.info("No guide image yet.")
 

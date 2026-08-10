@@ -98,6 +98,9 @@ class FakeAcquisition:
     def queue_capture_error(self, role: str, message: str) -> None:
         self._responses[role].append(("error", message))
 
+    def queue_capture_corrupted(self, role: str) -> None:
+        self._responses[role].append(("corrupted", None))
+
     def set_capture_fallback(self, role: str, naxis: tuple[int, int] = (100, 80)) -> None:
         self._fallback[role] = naxis
 
@@ -116,10 +119,13 @@ class FakeAcquisition:
         if kind == "error":
             raise RuntimeError(payload)
 
-        naxis1, naxis2 = payload
         self._counter += 1
         path = self._tmp_path / f"{role}_{self._counter}.fits"
-        _write_fits(path, naxis1, naxis2)
+        if kind == "corrupted":
+            path.write_bytes(b"not a real FITS file")
+        else:
+            naxis1, naxis2 = payload
+            _write_fits(path, naxis1, naxis2)
         return CaptureResult(fits_path=path, focal_length_mm=None, pixel_size_um=None)
 
     def get_mount_radec_deg(self) -> tuple[float, float] | None:
@@ -596,6 +602,26 @@ def test_last_guide_fits_path_not_cleared_on_subsequent_guide_failure(tmp_path):
     machine._run_guide_iteration()
 
     assert machine.last_guide_fits_path == first_path
+
+
+def test_guide_iteration_corrupted_fits_after_solve_sets_error(tmp_path):
+    # Regression test: a solve can succeed (per the fake/real solver) while
+    # the underlying FITS is unreadable when we go to pull NAXIS1/NAXIS2 out
+    # of it -- must not crash the loop, must be recorded as its own error.
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture_corrupted("guide")
+    solver = FakeSolver()
+    solver.queue("guide", _success(_wcs_a(), 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine._run_guide_iteration()  # must not raise
+
+    assert machine.state == State.ERROR
+    assert "corrupted or unreadable guide FITS" in machine.last_error_message
+    log = machine.solve_log
+    assert log[-1].role == "guide"
+    assert log[-1].success is False
+    assert "corrupted or unreadable guide FITS" in log[-1].message
 
 
 def test_solve_log_records_imager_success_and_failure(tmp_path):

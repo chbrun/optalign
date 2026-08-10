@@ -222,7 +222,14 @@ class StateMachine:
                 self._append_solve_log("guide", False, message, duration)
                 return
 
-            naxis1, naxis2 = _read_naxis(capture.fits_path)
+            try:
+                naxis1, naxis2 = _read_naxis(capture.fits_path)
+            except Exception as exc:  # noqa: BLE001 — a corrupted FITS must not crash the loop
+                message = f"corrupted or unreadable guide FITS: {exc}"
+                self._record_error(message)
+                self._append_solve_log("guide", False, message, time.monotonic() - start)
+                return
+
             with self._lock:
                 self._last_guide_wcs = result.wcs
                 self._last_guide_shape = (naxis1, naxis2)
