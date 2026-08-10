@@ -17,6 +17,8 @@ astap:
   timeout: 30
   # Number of retries on a transient solve failure.
   retries: 2
+  # Delay between retries, in seconds.
+  # backoff_s: 1.0
 
 indi:
   server_host: localhost
@@ -25,6 +27,21 @@ indi:
   imager_device: "CCD Imager"
   # INDI device name for the guide camera.
   guide_device: "CCD Guide"
+  # Optional: INDI mount device name, used to feed RA/Dec hints to the guide
+  # solving loop (speeds up/improves ASTAP reliability). Omit if unavailable.
+  # mount_device: "Telescope Mount"
+
+capture:
+  imager:
+    exposure_s: 3.0
+    # gain: 100        # optional, omit if the camera exposes no gain control
+    bin_x: 1
+    bin_y: 1
+  guide:
+    exposure_s: 2.0
+    # gain: 100
+    bin_x: 1
+    bin_y: 1
 
 optics:
   imager:
@@ -38,8 +55,13 @@ alignment:
   # Alignment is considered reached when the correction distance is below
   # this threshold.
   tolerance_arcmin: 5.0
-  # Refresh interval for the guide-train solving loop, in seconds.
+  # Refresh interval for the guide-train solving loop, in seconds. Keep this
+  # meaningfully larger than the expected guide capture+solve time, or the
+  # "solving" state will dominate the GUI and ALIGNED/MISALIGNED will rarely
+  # be visible (see docs/manual_testing_session_phase4_2026-08-10.md, §10).
   refresh_interval_s: 3
+  # Optional ASTAP search-radius hint (degrees) for the guide solve.
+  # guide_solve_radius_hint_deg: 2.0
 
 storage:
   # Folder for temporary FITS captured during acquisition (auto-cleaned).

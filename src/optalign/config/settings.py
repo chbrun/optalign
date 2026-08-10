@@ -1,0 +1,186 @@
+"""YAML configuration loading.
+
+Engine layer: imports only ``yaml``, ``optalign.acquisition.models`` and
+``optalign.core.models`` — never ``indi_client`` (PyIndi) or ``streamlit``.
+``AppConfig`` carries plain data only; it never constructs an
+``INDIAcquisitionClient`` itself. That combination is the façade's job
+(``gui/streamlit_app.py``), which is what keeps this module testable
+without hardware or the optional ``indi`` extra installed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from optalign.acquisition.models import CaptureSettings, OpticsFallback
+from optalign.core.models import StateMachineConfig
+
+_ROLES = ("imager", "guide")
+
+
+class ConfigError(Exception):
+    """Raised on a missing, malformed, or incomplete YAML config file."""
+
+
+@dataclass(frozen=True)
+class AstapConfig:
+    binary_path: str
+    index_path: str | None
+    timeout: float
+    retries: int
+    backoff_s: float = 1.0
+
+
+@dataclass(frozen=True)
+class IndiConfig:
+    server_host: str
+    server_port: int
+    imager_device: str
+    guide_device: str
+    mount_device: str | None = None
+
+
+@dataclass(frozen=True)
+class CaptureConfig:
+    exposure_s: float
+    gain: float | None = None
+    bin_x: int = 1
+    bin_y: int = 1
+
+    def to_capture_settings(self) -> CaptureSettings:
+        return CaptureSettings(
+            exposure_s=self.exposure_s, gain=self.gain, bin_x=self.bin_x, bin_y=self.bin_y
+        )
+
+
+@dataclass(frozen=True)
+class AlignmentConfig:
+    tolerance_arcmin: float
+    refresh_interval_s: float
+    guide_solve_radius_hint_deg: float | None = None
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    astap: AstapConfig
+    indi: IndiConfig
+    optics: dict[str, OpticsFallback]
+    capture: dict[str, CaptureConfig]
+    alignment: AlignmentConfig
+    temp_fits_dir: Path
+
+    def optics_fallback(self, role: str) -> OpticsFallback:
+        return self.optics[role]
+
+    def to_state_machine_config(self) -> StateMachineConfig:
+        return StateMachineConfig(
+            imager_capture=self.capture["imager"].to_capture_settings(),
+            guide_capture=self.capture["guide"].to_capture_settings(),
+            astap_binary=self.astap.binary_path,
+            astap_index_path=self.astap.index_path,
+            astap_timeout_s=self.astap.timeout,
+            astap_retries=self.astap.retries,
+            astap_backoff_s=self.astap.backoff_s,
+            tolerance_arcmin=self.alignment.tolerance_arcmin,
+            refresh_interval_s=self.alignment.refresh_interval_s,
+            guide_solve_radius_hint_deg=self.alignment.guide_solve_radius_hint_deg,
+        )
+
+
+def load_config(path: str | Path) -> AppConfig:
+    """Load and validate an ``optalign`` YAML config file into an :class:`AppConfig`."""
+    try:
+        text = Path(path).read_text()
+    except OSError as exc:
+        raise ConfigError(f"could not read config file '{path}': {exc}") from exc
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"malformed YAML in '{path}': {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise ConfigError(f"config file '{path}' must contain a YAML mapping at the top level")
+
+    try:
+        return _build_app_config(data)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"malformed config in '{path}': {exc}") from exc
+
+
+def _build_app_config(data: dict[str, Any]) -> AppConfig:
+    astap_data = _require(data, "astap", "")
+    indi_data = _require(data, "indi", "")
+    optics_data = _require(data, "optics", "")
+    capture_data = _require(data, "capture", "")
+    alignment_data = _require(data, "alignment", "")
+    storage_data = _require(data, "storage", "")
+
+    astap = AstapConfig(
+        binary_path=_require(astap_data, "binary_path", "astap"),
+        index_path=astap_data.get("index_path"),
+        timeout=float(_require(astap_data, "timeout", "astap")),
+        retries=int(_require(astap_data, "retries", "astap")),
+        backoff_s=float(astap_data.get("backoff_s", 1.0)),
+    )
+    indi = IndiConfig(
+        server_host=_require(indi_data, "server_host", "indi"),
+        server_port=int(_require(indi_data, "server_port", "indi")),
+        imager_device=_require(indi_data, "imager_device", "indi"),
+        guide_device=_require(indi_data, "guide_device", "indi"),
+        mount_device=indi_data.get("mount_device"),
+    )
+    optics = {role: _build_optics_fallback(optics_data, role) for role in _ROLES}
+    capture = {role: _build_capture_config(capture_data, role) for role in _ROLES}
+    alignment = AlignmentConfig(
+        tolerance_arcmin=float(_require(alignment_data, "tolerance_arcmin", "alignment")),
+        refresh_interval_s=float(_require(alignment_data, "refresh_interval_s", "alignment")),
+        guide_solve_radius_hint_deg=_optional_float(
+            alignment_data.get("guide_solve_radius_hint_deg")
+        ),
+    )
+    temp_fits_dir = Path(_require(storage_data, "temp_fits_dir", "storage"))
+
+    return AppConfig(
+        astap=astap,
+        indi=indi,
+        optics=optics,
+        capture=capture,
+        alignment=alignment,
+        temp_fits_dir=temp_fits_dir,
+    )
+
+
+def _build_optics_fallback(optics_data: Any, role: str) -> OpticsFallback:
+    role_data = _require(optics_data, role, "optics")
+    return OpticsFallback(
+        focal_length_mm=_optional_float(role_data.get("focal_length_mm")),
+        pixel_size_um=_optional_float(role_data.get("pixel_size_um")),
+    )
+
+
+def _build_capture_config(capture_data: Any, role: str) -> CaptureConfig:
+    role_data = _require(capture_data, role, "capture")
+    return CaptureConfig(
+        exposure_s=float(_require(role_data, "exposure_s", f"capture.{role}")),
+        gain=_optional_float(role_data.get("gain")),
+        bin_x=int(role_data.get("bin_x", 1)),
+        bin_y=int(role_data.get("bin_y", 1)),
+    )
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def _require(mapping: Any, key: str, section: str) -> Any:
+    if not isinstance(mapping, dict):
+        raise ConfigError(f"'{section or key}' must be a YAML mapping")
+    if key not in mapping or mapping[key] is None:
+        qualified = f"{section}.{key}" if section else key
+        raise ConfigError(f"missing required config key '{qualified}'")
+    return mapping[key]
