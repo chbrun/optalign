@@ -11,11 +11,14 @@ iteration needed.
 
 ## Status
 
-Phases 0-6 done (solving, geometry, INDI acquisition, the alignment state
-machine, the Streamlit GUI, and this robustness/finishing pass). See
+Phases 0-7 done (solving, geometry, INDI acquisition, the alignment state
+machine, the Streamlit GUI, robustness/finishing touches, and CI/CD). See
 [`CLAUDE.md`](CLAUDE.md) for the full technical brief and development-phase
 plan, and `docs/manual_testing_session_*.md` for real hardware/simulator
 validation notes from each phase.
+
+Phase 8 (rotation-alignment diagnostics between the two trains) is planned
+but not yet started — see `CLAUDE.md` for the design.
 
 ## Requirements
 
