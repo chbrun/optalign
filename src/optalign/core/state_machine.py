@@ -64,6 +64,7 @@ class StateMachine:
 
         self._state = State.IDLE
         self._imager_wcs: WCS | None = None
+        self._last_imager_fits_path: Path | None = None
         self._last_guide_wcs: WCS | None = None
         self._last_guide_shape: tuple[int, int] | None = None
         self._last_guide_radec: tuple[float, float] | None = None
@@ -93,6 +94,11 @@ class StateMachine:
     def has_imager_solve(self) -> bool:
         with self._lock:
             return self._imager_wcs is not None
+
+    @property
+    def last_imager_fits_path(self) -> Path | None:
+        with self._lock:
+            return self._last_imager_fits_path
 
     @property
     def last_guide_fits_path(self) -> Path | None:
@@ -149,6 +155,7 @@ class StateMachine:
 
             with self._lock:
                 self._imager_wcs = result.wcs
+                self._last_imager_fits_path = capture.fits_path
                 self._last_error = None
             self._append_solve_log("imager", True, None, duration)
             self._recompute_alignment()

@@ -604,6 +604,43 @@ def test_last_guide_fits_path_not_cleared_on_subsequent_guide_failure(tmp_path):
     assert machine.last_guide_fits_path == first_path
 
 
+def test_last_imager_fits_path_none_before_any_imager_solve(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.last_imager_fits_path is None
+
+
+def test_last_imager_fits_path_set_after_successful_imager_solve(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    solver = FakeSolver()
+    solver.queue("imager", _success(_wcs_a(), 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine.request_imager_solve()
+
+    expected_path = tmp_path / "imager_1.fits"
+    assert machine.last_imager_fits_path == expected_path
+    assert expected_path.exists()
+
+
+def test_last_imager_fits_path_not_cleared_on_subsequent_imager_failure(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("imager")
+    solver = FakeSolver()
+    solver.queue("imager", _success(_wcs_a(), 10.0, 20.0))
+    solver.queue("imager", _failure("no match found"))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine.request_imager_solve()
+    first_path = machine.last_imager_fits_path
+    machine.request_imager_solve()
+
+    assert machine.last_imager_fits_path == first_path
+
+
 def test_guide_iteration_corrupted_fits_after_solve_sets_error(tmp_path):
     # Regression test: a solve can succeed (per the fake/real solver) while
     # the underlying FITS is unreadable when we go to pull NAXIS1/NAXIS2 out

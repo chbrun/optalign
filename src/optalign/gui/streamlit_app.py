@@ -9,6 +9,8 @@ user actions through the engine's existing public API.
 from __future__ import annotations
 
 import dataclasses
+import time
+from pathlib import Path
 
 import matplotlib
 
@@ -28,9 +30,11 @@ from optalign.config.settings import (
     load_config,
     save_config,
 )
-from optalign.core.models import State, StateMachineConfig
+from optalign.core.models import SolveLogEntry, State, StateMachineConfig
 from optalign.core.state_machine import StateMachine
+from optalign.geometry.alignment import AlignmentResult
 from optalign.gui import rendering
+from optalign.gui.snapshot import build_snapshot_zip
 
 DEFAULT_CONFIG_PATH = "config/example.yaml"
 DEFAULT_CONNECT_TIMEOUT_S = 15.0
@@ -47,6 +51,7 @@ def main() -> None:
     st.session_state.setdefault("connected", False)
     st.session_state.setdefault("state_machine", None)
     st.session_state.setdefault("state_machine_config", None)
+    st.session_state.setdefault("snapshot_bytes", None)
 
     _render_sidebar()
 
@@ -389,6 +394,47 @@ def _render_alignment_panel() -> None:
             st.dataframe(rows, hide_index=True)
         else:
             st.caption("No solve attempts yet.")
+
+    _render_snapshot_export(
+        state=state,
+        alignment=alignment,
+        error=error,
+        log=log,
+        imager_path=machine.last_imager_fits_path,
+        guide_path=guide_path,
+    )
+
+
+def _render_snapshot_export(
+    *,
+    state: State,
+    alignment: AlignmentResult | None,
+    error: str | None,
+    log: list[SolveLogEntry],
+    imager_path: Path | None,
+    guide_path: Path | None,
+) -> None:
+    """"Prepare snapshot" builds the zip once (not on every fragment tick);
+    the resulting bytes are then offered via a normal download button."""
+    if st.button("Prepare snapshot"):
+        st.session_state["snapshot_bytes"] = build_snapshot_zip(
+            state=state,
+            alignment=alignment,
+            error=error,
+            solve_log=log,
+            imager_fits_path=imager_path,
+            guide_fits_path=guide_path,
+        )
+
+    snapshot_bytes: bytes | None = st.session_state.get("snapshot_bytes")
+    if snapshot_bytes is not None:
+        file_name = f"optalign_snapshot_{time.strftime('%Y%m%d_%H%M%S')}.zip"
+        st.download_button(
+            "Download snapshot",
+            data=snapshot_bytes,
+            file_name=file_name,
+            mime="application/zip",
+        )
 
 
 if __name__ == "__main__":
