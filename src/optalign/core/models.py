@@ -63,3 +63,14 @@ class StateMachineConfig:
     tolerance_arcmin: float = 5.0
     refresh_interval_s: float = 3.0
     guide_solve_radius_hint_deg: float | None = None
+
+
+@dataclass(frozen=True)
+class SolveLogEntry:
+    """One completed solve attempt, for GUI diagnostics/history display."""
+
+    timestamp: float  # time.time() — human-meaningful wall-clock time
+    role: str  # "imager" | "guide"
+    success: bool
+    message: str | None
+    duration_s: float

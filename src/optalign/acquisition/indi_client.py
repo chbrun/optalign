@@ -25,13 +25,12 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 
 import PyIndi
 from astropy.io import fits
 
-from optalign.acquisition.models import CaptureResult, CaptureSettings
+from optalign.acquisition.models import CaptureResult, CaptureSettings, OpticsFallback
 
 __all__ = [
     "CaptureResult",
@@ -49,14 +48,6 @@ DEFAULT_DEVICE_TIMEOUT_S = 10.0
 
 class INDIConnectionError(RuntimeError):
     """Raised when the INDI server or a device can't be reached in time."""
-
-
-@dataclass(frozen=True)
-class OpticsFallback:
-    """Optics values to use when a captured FITS header doesn't carry them."""
-
-    focal_length_mm: float | None = None
-    pixel_size_um: float | None = None
 
 
 _NO_OPTICS_FALLBACK = OpticsFallback()

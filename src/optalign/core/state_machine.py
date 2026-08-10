@@ -12,15 +12,24 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from optalign.core.models import AcquisitionPort, SolveFn, State, StateMachineConfig
+from optalign.core.models import (
+    AcquisitionPort,
+    SolveFn,
+    SolveLogEntry,
+    State,
+    StateMachineConfig,
+)
 from optalign.geometry.alignment import AlignmentResult, compute_alignment_vector
 from optalign.solving import astap
 from optalign.solving.models import SolveResult
+
+_SOLVE_LOG_MAXLEN = 200
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +67,10 @@ class StateMachine:
         self._last_guide_wcs: WCS | None = None
         self._last_guide_shape: tuple[int, int] | None = None
         self._last_guide_radec: tuple[float, float] | None = None
+        self._last_guide_fits_path: Path | None = None
         self._last_alignment: AlignmentResult | None = None
         self._last_error: str | None = None
+        self._solve_log: deque[SolveLogEntry] = deque(maxlen=_SOLVE_LOG_MAXLEN)
 
     # -- read-only state ----------------------------------------------------
 
@@ -83,6 +94,18 @@ class StateMachine:
         with self._lock:
             return self._imager_wcs is not None
 
+    @property
+    def last_guide_fits_path(self) -> Path | None:
+        with self._lock:
+            return self._last_guide_fits_path
+
+    @property
+    def solve_log(self) -> list[SolveLogEntry]:
+        """Snapshot of recent solve attempts, oldest first, bounded to the
+        most recent :data:`_SOLVE_LOG_MAXLEN` entries."""
+        with self._lock:
+            return list(self._solve_log)
+
     def is_guide_loop_running(self) -> bool:
         return self._guide_thread is not None and self._guide_thread.is_alive()
 
@@ -98,13 +121,16 @@ class StateMachine:
         """
         with self._solve_lock:
             self._set_state(State.SOLVING_IMAGER)
+            start = time.monotonic()
             try:
                 capture = self._acquisition.capture(
                     "imager", self._config.imager_capture, timeout=self._config.capture_timeout_s
                 )
             except Exception as exc:  # noqa: BLE001 — capture boundary must never crash the caller
-                self._record_error(f"imager capture failed: {exc}")
-                return _failed_solve(f"imager capture failed: {exc}")
+                message = f"imager capture failed: {exc}"
+                self._record_error(message)
+                self._append_solve_log("imager", False, message, time.monotonic() - start)
+                return _failed_solve(message)
 
             result = self._solve_fn(
                 capture.fits_path,
@@ -114,13 +140,17 @@ class StateMachine:
                 retries=self._config.astap_retries,
                 backoff_seconds=self._config.astap_backoff_s,
             )
+            duration = time.monotonic() - start
             if not result.success:
-                self._record_error(f"imager solve failed: {result.error_message}")
+                message = f"imager solve failed: {result.error_message}"
+                self._record_error(message)
+                self._append_solve_log("imager", False, message, duration)
                 return result
 
             with self._lock:
                 self._imager_wcs = result.wcs
                 self._last_error = None
+            self._append_solve_log("imager", True, None, duration)
             self._recompute_alignment()
             return result
 
@@ -157,6 +187,7 @@ class StateMachine:
     def _run_guide_iteration(self) -> None:
         with self._solve_lock:
             self._set_state(State.SOLVING_GUIDE_LOOP)
+            start = time.monotonic()
 
             mount_radec = self._acquisition.get_mount_radec_deg()
             with self._lock:
@@ -168,7 +199,9 @@ class StateMachine:
                     "guide", self._config.guide_capture, timeout=self._config.capture_timeout_s
                 )
             except Exception as exc:  # noqa: BLE001 — capture boundary must never crash the loop
-                self._record_error(f"guide capture failed: {exc}")
+                message = f"guide capture failed: {exc}"
+                self._record_error(message)
+                self._append_solve_log("guide", False, message, time.monotonic() - start)
                 return
 
             result = self._solve_fn(
@@ -182,8 +215,11 @@ class StateMachine:
                 retries=self._config.astap_retries,
                 backoff_seconds=self._config.astap_backoff_s,
             )
+            duration = time.monotonic() - start
             if not result.success:
-                self._record_error(f"guide solve failed: {result.error_message}")
+                message = f"guide solve failed: {result.error_message}"
+                self._record_error(message)
+                self._append_solve_log("guide", False, message, duration)
                 return
 
             naxis1, naxis2 = _read_naxis(capture.fits_path)
@@ -191,7 +227,9 @@ class StateMachine:
                 self._last_guide_wcs = result.wcs
                 self._last_guide_shape = (naxis1, naxis2)
                 self._last_guide_radec = (result.ra_deg, result.dec_deg)
+                self._last_guide_fits_path = capture.fits_path
 
+            self._append_solve_log("guide", True, None, duration)
             self._recompute_alignment()
 
     # -- alignment recomputation ------------------------------------------------
@@ -239,6 +277,12 @@ class StateMachine:
         with self._lock:
             self._last_error = message
             self._state = State.ERROR
+
+    def _append_solve_log(
+        self, role: str, success: bool, message: str | None, duration_s: float
+    ) -> None:
+        with self._lock:
+            self._solve_log.append(SolveLogEntry(time.time(), role, success, message, duration_s))
 
 
 def _read_naxis(fits_path: Path) -> tuple[int, int]:

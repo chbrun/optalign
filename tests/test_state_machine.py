@@ -10,6 +10,7 @@ WCS objects reuse ``tests/test_alignment.py``'s ``_make_wcs`` approach.
 
 from __future__ import annotations
 
+import itertools
 import math
 import threading
 import time
@@ -431,7 +432,11 @@ def test_guide_loop_sleeps_remaining_interval_after_fast_solve(tmp_path, monkeyp
         acquisition=acquisition, config=_config(refresh_interval_s=2.0), solve_fn=solver
     )
 
-    times = iter([100.0, 100.5])
+    # Chained with a repeating tail so extra time.monotonic() calls inside
+    # _run_guide_iteration() (its own start/duration timing) don't exhaust
+    # the sequence — only the first (outer start) and last-reached (outer
+    # elapsed) values matter for what this test asserts.
+    times = itertools.chain([100.0, 100.5], itertools.repeat(100.5))
     monkeypatch.setattr(state_machine.time, "monotonic", lambda: next(times))
 
     waits: list[float] = []
@@ -457,7 +462,7 @@ def test_guide_loop_does_not_sleep_when_solve_exceeds_interval(tmp_path, monkeyp
         acquisition=acquisition, config=_config(refresh_interval_s=2.0), solve_fn=solver
     )
 
-    times = iter([100.0, 103.0])  # elapsed = 3.0s > refresh_interval_s
+    times = itertools.chain([100.0, 103.0], itertools.repeat(103.0))  # elapsed = 3.0s > refresh_interval_s
     monkeypatch.setattr(state_machine.time, "monotonic", lambda: next(times))
 
     waits: list[float] = []
@@ -552,6 +557,102 @@ def test_read_naxis_from_fits_header(tmp_path):
 
     assert naxis1 == 640
     assert naxis2 == 480
+
+
+def test_last_guide_fits_path_none_before_any_guide_solve(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.last_guide_fits_path is None
+
+
+def test_last_guide_fits_path_set_after_successful_guide_solve(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    wcs = _wcs_a()
+    solver.queue("guide", _success(wcs, 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine._run_guide_iteration()
+
+    expected_path = tmp_path / "guide_1.fits"
+    assert machine.last_guide_fits_path == expected_path
+    assert expected_path.exists()
+
+
+def test_last_guide_fits_path_not_cleared_on_subsequent_guide_failure(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("guide")
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    wcs = _wcs_a()
+    solver.queue("guide", _success(wcs, 10.0, 20.0))
+    solver.queue("guide", _failure("not enough stars"))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine._run_guide_iteration()
+    first_path = machine.last_guide_fits_path
+    machine._run_guide_iteration()
+
+    assert machine.last_guide_fits_path == first_path
+
+
+def test_solve_log_records_imager_success_and_failure(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("imager")
+    solver = FakeSolver()
+    solver.queue("imager", _success(_wcs_a(), 10.0, 20.0))
+    solver.queue("imager", _failure("no match found"))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine.request_imager_solve()
+    machine.request_imager_solve()
+
+    log = machine.solve_log
+    assert len(log) == 2
+    assert log[0].role == "imager"
+    assert log[0].success is True
+    assert log[0].message is None
+    assert log[0].duration_s >= 0.0
+    assert log[1].role == "imager"
+    assert log[1].success is False
+    assert "no match found" in log[1].message
+
+
+def test_solve_log_records_guide_success_and_failure(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("guide")
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    solver.queue("guide", _success(_wcs_a(), 10.0, 20.0))
+    solver.queue("guide", _failure("not enough stars"))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine._run_guide_iteration()
+    machine._run_guide_iteration()
+
+    log = machine.solve_log
+    assert len(log) == 2
+    assert log[0].role == "guide"
+    assert log[0].success is True
+    assert log[1].role == "guide"
+    assert log[1].success is False
+    assert "not enough stars" in log[1].message
+
+
+def test_solve_log_is_bounded(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.set_capture_fallback("guide")
+    solver = FakeSolver()
+    solver.set_fallback("guide", _success(_wcs_a(), 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    for _ in range(250):
+        machine._run_guide_iteration()
+
+    assert len(machine.solve_log) == 200
 
 
 def test_state_readable_from_another_thread_while_loop_runs(tmp_path):

@@ -28,3 +28,11 @@ class CaptureResult:
     fits_path: Path
     focal_length_mm: float | None
     pixel_size_um: float | None
+
+
+@dataclass(frozen=True)
+class OpticsFallback:
+    """Optics values to use when a captured FITS header doesn't carry them."""
+
+    focal_length_mm: float | None = None
+    pixel_size_um: float | None = None
