@@ -27,6 +27,12 @@ jobs:
       - name: Set up virtualenv
         run: |
           set -e
+          # Persistent path outside the per-job checkout, kept across runs on
+          # this host-mode runner. astropy/numpy have no FreeBSD wheels on
+          # PyPI, so pip builds them from source; caching the built wheel
+          # here avoids recompiling on every push (see CI discussion,
+          # 2026-08-10).
+          export PIP_CACHE_DIR="$HOME/.cache/optalign-pip"
           python3 -m venv .venv
           . .venv/bin/activate
           python -m pip install --upgrade pip
