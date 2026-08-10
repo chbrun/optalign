@@ -31,6 +31,16 @@ from pathlib import Path
 import PyIndi
 from astropy.io import fits
 
+from optalign.acquisition.models import CaptureResult, CaptureSettings
+
+__all__ = [
+    "CaptureResult",
+    "CaptureSettings",
+    "INDIAcquisitionClient",
+    "INDIConnectionError",
+    "OpticsFallback",
+]
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_BLOB_TIMEOUT_S = 60.0
@@ -50,25 +60,6 @@ class OpticsFallback:
 
 
 _NO_OPTICS_FALLBACK = OpticsFallback()
-
-
-@dataclass(frozen=True)
-class CaptureSettings:
-    """Parameters for a single exposure."""
-
-    exposure_s: float
-    gain: float | None = None
-    bin_x: int = 1
-    bin_y: int = 1
-
-
-@dataclass(frozen=True)
-class CaptureResult:
-    """Outcome of a single successful capture."""
-
-    fits_path: Path
-    focal_length_mm: float | None
-    pixel_size_um: float | None
 
 
 class INDIAcquisitionClient(PyIndi.BaseClient):
@@ -92,6 +83,7 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         guide_optics_fallback: OpticsFallback = _NO_OPTICS_FALLBACK,
         reconnect_backoff_s: float = 2.0,
         max_reconnect_attempts: int = 5,
+        mount_device: str | None = None,
     ) -> None:
         super().__init__()
         self._server_host = server_host
@@ -104,6 +96,7 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         self._temp_fits_dir = Path(temp_fits_dir)
         self._reconnect_backoff_s = reconnect_backoff_s
         self._max_reconnect_attempts = max_reconnect_attempts
+        self._mount_device = mount_device
 
         self._devices: dict[str, PyIndi.BaseDevice] = {}
         self._device_ready = {role: threading.Event() for role in self._device_names}
@@ -111,10 +104,20 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         self._blob_events: dict[str, threading.Event] = {}
         self._blob_data: dict[str, bytes] = {}
 
+        self._mount_ready = threading.Event()
+        self._mount_lock = threading.Lock()
+        self._mount_radec_deg: tuple[float, float] | None = None
+
     # -- connection lifecycle -------------------------------------------------
 
     def connect(self, timeout: float = DEFAULT_DEVICE_TIMEOUT_S) -> None:
-        """Connect to the INDI server and wait for both CCDs to be ready."""
+        """Connect to the INDI server and wait for both CCDs to be ready.
+
+        If ``mount_device`` was configured, also waits (best-effort) for it
+        to report ``EQUATORIAL_EOD_COORD`` — a missing or misconfigured
+        mount only logs a warning, it never raises, since the RA/Dec hint it
+        provides is an optimization, not a requirement.
+        """
         self._temp_fits_dir.mkdir(parents=True, exist_ok=True)
         self.cleanup_temp_fits()
 
@@ -130,12 +133,28 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
                 raise INDIConnectionError(
                     f"timed out waiting for device '{self._device_names[role]}' ({role})"
                 )
+        if self._mount_device is not None and not self._mount_ready.wait(timeout):
+            logger.warning(
+                "mount device '%s' did not report EQUATORIAL_EOD_COORD within %ss; "
+                "RA/Dec hints will be unavailable",
+                self._mount_device,
+                timeout,
+            )
 
     def disconnect(self) -> None:
         self.disconnectServer()
 
     def is_device_ready(self, role: str) -> bool:
         return self._device_ready[role].is_set()
+
+    def get_mount_radec_deg(self) -> tuple[float, float] | None:
+        """Return the last-known mount (RA, Dec) in degrees, or ``None``.
+
+        Non-blocking. Returns ``None`` if no ``mount_device`` was configured,
+        or if it hasn't reported ``EQUATORIAL_EOD_COORD`` yet.
+        """
+        with self._mount_lock:
+            return self._mount_radec_deg
 
     # -- capture ----------------------------------------------------------------
 
@@ -208,14 +227,27 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
             # indiserver streaming device definitions and fails with "Unable
             # to find driver ...".
             self.connectDevice(device_name)
+        elif device_name == self._mount_device:
+            self.connectDevice(device_name)
 
     def newProperty(self, prop) -> None:
-        role = self._role_for_device(prop.getDeviceName())
+        device_name = prop.getDeviceName()
+        role = self._role_for_device(device_name)
         if role is not None and prop.getName() == "CCD_EXPOSURE":
             self._device_ready[role].set()
+        elif device_name == self._mount_device and prop.getName() == "EQUATORIAL_EOD_COORD":
+            self._mount_ready.set()
 
     def updateProperty(self, prop) -> None:
-        role = self._role_for_device(prop.getDeviceName())
+        device_name = prop.getDeviceName()
+        if (
+            device_name == self._mount_device
+            and prop.getName() == "EQUATORIAL_EOD_COORD"
+            and prop.getType() == PyIndi.INDI_NUMBER
+        ):
+            self._update_mount_radec(prop)
+            return
+        role = self._role_for_device(device_name)
         if role is None or prop.getType() != PyIndi.INDI_BLOB or prop.getName() != "CCD1":
             return
         blob_vector = prop.getBLOB()
@@ -225,6 +257,15 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         event = self._blob_events.get(role)
         if event is not None:
             event.set()
+
+    def _update_mount_radec(self, prop) -> None:
+        number_vector = prop.getNumber()
+        if number_vector is None or len(number_vector) < 2:
+            return
+        ra_hours = number_vector[0].value
+        dec_deg = number_vector[1].value
+        with self._mount_lock:
+            self._mount_radec_deg = (ra_hours * 15.0, dec_deg)
 
     # -- internals ---------------------------------------------------------------
 
