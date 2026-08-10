@@ -1,0 +1,333 @@
+"""Streamlit GUI (MVP): live imager/guide alignment display and controls.
+
+Façade layer: wires the engine (``core.state_machine.StateMachine``) to a
+real ``INDIAcquisitionClient`` and to Streamlit widgets. No alignment/solve
+logic lives here — this module only reads already-computed state and drives
+user actions through the engine's existing public API.
+"""
+
+from __future__ import annotations
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import streamlit as st
+from astropy.io import fits
+
+from optalign.acquisition.indi_client import INDIAcquisitionClient, INDIConnectionError
+from optalign.acquisition.models import CaptureSettings
+from optalign.config.settings import AppConfig, ConfigError, load_config
+from optalign.core.models import State, StateMachineConfig
+from optalign.core.state_machine import StateMachine
+from optalign.gui import rendering
+
+DEFAULT_CONFIG_PATH = "config/example.yaml"
+DEFAULT_CONNECT_TIMEOUT_S = 15.0
+DEFAULT_REFRESH_INTERVAL_S = 5.0
+
+
+def main() -> None:
+    st.set_page_config(page_title="optalign", layout="wide")
+    st.title("optalign — imager/guide alignment")
+
+    st.session_state.setdefault("config_path", DEFAULT_CONFIG_PATH)
+    st.session_state.setdefault("app_config", None)
+    st.session_state.setdefault("acquisition_client", None)
+    st.session_state.setdefault("connected", False)
+    st.session_state.setdefault("state_machine", None)
+    st.session_state.setdefault("state_machine_config", None)
+
+    _render_sidebar()
+
+    machine_config: StateMachineConfig | None = st.session_state.get("state_machine_config")
+    interval = machine_config.refresh_interval_s if machine_config else DEFAULT_REFRESH_INTERVAL_S
+
+    @st.fragment(run_every=interval)
+    def _alignment_panel() -> None:
+        _render_alignment_panel()
+
+    _alignment_panel()
+
+
+# -- sidebar -------------------------------------------------------------------
+
+
+def _render_sidebar() -> None:
+    with st.sidebar:
+        _render_config_section()
+        st.divider()
+        _render_connection_section()
+        st.divider()
+        _render_settings_form()
+        st.divider()
+        _render_actions_section()
+
+
+def _render_config_section() -> None:
+    st.subheader("Configuration")
+    st.text_input("Config file", key="config_path")
+    if st.button("Load config"):
+        try:
+            st.session_state["app_config"] = load_config(st.session_state["config_path"])
+        except ConfigError as exc:
+            st.error(f"Failed to load config: {exc}")
+        else:
+            st.success("Config loaded.")
+
+
+def _render_connection_section() -> None:
+    st.subheader("Connection")
+    app_config: AppConfig | None = st.session_state.get("app_config")
+    connected: bool = st.session_state["connected"]
+
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("Connect", disabled=app_config is None or connected):
+            _handle_connect(app_config)
+    with col2:
+        if st.button("Disconnect", disabled=not connected):
+            _handle_disconnect()
+
+    if connected:
+        st.caption("Connected.")
+    elif app_config is None:
+        st.caption("Load a config first.")
+    else:
+        st.caption("Not connected.")
+
+
+def _handle_connect(app_config: AppConfig) -> None:
+    with st.spinner("Connecting to INDI server..."):
+        client = INDIAcquisitionClient(
+            server_host=app_config.indi.server_host,
+            server_port=app_config.indi.server_port,
+            imager_device=app_config.indi.imager_device,
+            guide_device=app_config.indi.guide_device,
+            temp_fits_dir=app_config.temp_fits_dir,
+            imager_optics_fallback=app_config.optics_fallback("imager"),
+            guide_optics_fallback=app_config.optics_fallback("guide"),
+            mount_device=app_config.indi.mount_device,
+        )
+        try:
+            client.connect(timeout=DEFAULT_CONNECT_TIMEOUT_S)
+        except INDIConnectionError as exc:
+            st.error(f"Connection failed: {exc}")
+            return
+
+        machine_config = st.session_state.get("state_machine_config") or (
+            app_config.to_state_machine_config()
+        )
+        st.session_state["acquisition_client"] = client
+        st.session_state["state_machine"] = StateMachine(
+            acquisition=client, config=machine_config
+        )
+        st.session_state["state_machine_config"] = machine_config
+        st.session_state["connected"] = True
+    st.success("Connected.")
+
+
+def _handle_disconnect() -> None:
+    machine: StateMachine | None = st.session_state.get("state_machine")
+    client: INDIAcquisitionClient | None = st.session_state.get("acquisition_client")
+    with st.spinner("Disconnecting..."):
+        if machine is not None and machine.is_guide_loop_running():
+            machine.stop_guide_loop(join_timeout=5.0)
+        if client is not None:
+            client.disconnect()
+    st.session_state["acquisition_client"] = None
+    st.session_state["state_machine"] = None
+    st.session_state["connected"] = False
+
+
+def _render_settings_form() -> None:
+    st.subheader("Capture & alignment settings")
+    app_config: AppConfig | None = st.session_state.get("app_config")
+    if app_config is None:
+        st.caption("Load a config to edit settings.")
+        return
+
+    defaults: StateMachineConfig = (
+        st.session_state.get("state_machine_config") or app_config.to_state_machine_config()
+    )
+
+    with st.form("settings_form"):
+        st.markdown("**Imager capture**")
+        imager_exposure = st.number_input(
+            "Imager exposure (s)", min_value=0.1, value=float(defaults.imager_capture.exposure_s)
+        )
+        imager_gain = st.number_input(
+            "Imager gain (0 = unset)",
+            min_value=0.0,
+            value=float(defaults.imager_capture.gain or 0.0),
+        )
+        imager_bin = st.number_input(
+            "Imager binning", min_value=1, value=int(defaults.imager_capture.bin_x), step=1
+        )
+
+        st.markdown("**Guide capture**")
+        guide_exposure = st.number_input(
+            "Guide exposure (s)", min_value=0.1, value=float(defaults.guide_capture.exposure_s)
+        )
+        guide_gain = st.number_input(
+            "Guide gain (0 = unset)",
+            min_value=0.0,
+            value=float(defaults.guide_capture.gain or 0.0),
+        )
+        guide_bin = st.number_input(
+            "Guide binning", min_value=1, value=int(defaults.guide_capture.bin_x), step=1
+        )
+
+        st.markdown("**Alignment**")
+        tolerance_arcmin = st.number_input(
+            "Tolerance (arcmin)", min_value=0.1, value=float(defaults.tolerance_arcmin)
+        )
+        refresh_interval_s = st.number_input(
+            "Refresh interval (s)",
+            min_value=0.5,
+            value=float(defaults.refresh_interval_s),
+            help=(
+                "Keep this meaningfully larger than the expected guide "
+                "capture+solve time, or the 'solving' state will dominate "
+                "and ALIGNED/MISALIGNED will rarely be visible."
+            ),
+        )
+
+        if st.form_submit_button("Apply settings"):
+            new_config = StateMachineConfig(
+                imager_capture=CaptureSettings(
+                    exposure_s=imager_exposure,
+                    gain=imager_gain or None,
+                    bin_x=int(imager_bin),
+                    bin_y=int(imager_bin),
+                ),
+                guide_capture=CaptureSettings(
+                    exposure_s=guide_exposure,
+                    gain=guide_gain or None,
+                    bin_x=int(guide_bin),
+                    bin_y=int(guide_bin),
+                ),
+                capture_timeout_s=defaults.capture_timeout_s,
+                astap_binary=defaults.astap_binary,
+                astap_index_path=defaults.astap_index_path,
+                astap_timeout_s=defaults.astap_timeout_s,
+                astap_retries=defaults.astap_retries,
+                astap_backoff_s=defaults.astap_backoff_s,
+                tolerance_arcmin=tolerance_arcmin,
+                refresh_interval_s=refresh_interval_s,
+                guide_solve_radius_hint_deg=defaults.guide_solve_radius_hint_deg,
+            )
+            _apply_settings(new_config)
+
+
+def _apply_settings(new_config: StateMachineConfig) -> None:
+    client: INDIAcquisitionClient | None = st.session_state.get("acquisition_client")
+    st.session_state["state_machine_config"] = new_config
+
+    if client is None:
+        st.info("Settings saved — will be used once connected.")
+        return
+
+    old_machine: StateMachine | None = st.session_state.get("state_machine")
+    was_running = old_machine is not None and old_machine.is_guide_loop_running()
+    if was_running:
+        with st.spinner("Stopping current loop before applying new settings..."):
+            old_machine.stop_guide_loop(join_timeout=5.0)
+
+    new_machine = StateMachine(acquisition=client, config=new_config)
+    st.session_state["state_machine"] = new_machine
+
+    if was_running:
+        new_machine.start_guide_loop()
+
+    st.warning(
+        "Settings applied — this rebuilds the alignment loop, so the "
+        "cached imager solve is gone. Click 're-solve imager' again."
+    )
+
+
+def _render_actions_section() -> None:
+    st.subheader("Actions")
+    machine: StateMachine | None = st.session_state.get("state_machine")
+
+    if st.button("Re-solve imager", disabled=machine is None):
+        with st.spinner("Solving imager (may wait behind an in-flight guide solve)..."):
+            result = machine.request_imager_solve()
+        if result.success:
+            st.success(f"Imager solved: RA={result.ra_deg:.4f} Dec={result.dec_deg:.4f}")
+        else:
+            st.error(f"Imager solve failed: {result.error_message}")
+
+    loop_running = machine is not None and machine.is_guide_loop_running()
+    col1, col2 = st.columns(2)
+    with col1:
+        start_disabled = machine is None or loop_running or not machine.has_imager_solve
+        if st.button("Start loop", disabled=start_disabled):
+            machine.start_guide_loop()
+    with col2:
+        if st.button("Stop loop", disabled=not loop_running):
+            with st.spinner("Stopping loop..."):
+                machine.stop_guide_loop(join_timeout=5.0)
+
+    if machine is not None and not machine.has_imager_solve:
+        st.caption("No imager solve yet — click 're-solve imager' before starting the loop.")
+
+
+# -- main panel (auto-refreshing fragment) --------------------------------------
+
+
+def _render_alignment_panel() -> None:
+    machine: StateMachine | None = st.session_state.get("state_machine")
+    if machine is None:
+        st.info("Load a config and connect to see live alignment.")
+        return
+
+    state = machine.state
+    alignment = machine.last_alignment
+    error = machine.last_error_message
+    guide_path = machine.last_guide_fits_path
+    log = machine.solve_log
+    machine_config: StateMachineConfig | None = st.session_state.get("state_machine_config")
+    tolerance_arcmin = machine_config.tolerance_arcmin if machine_config else 5.0
+
+    st.caption(f"State: {state.value}")
+
+    if alignment is not None:
+        tier = rendering.tolerance_tier(alignment.distance_arcmin, tolerance_arcmin)
+        st.markdown(
+            f"### :{tier}[{alignment.distance_arcmin:.2f} arcmin "
+            f"({alignment.distance_percent_fov:.1f}% FOV)]"
+        )
+    else:
+        st.info("Waiting for the first guide solve...")
+
+    if error and state == State.ERROR:
+        st.error(error)
+
+    if guide_path is not None and guide_path.exists():
+        image = fits.getdata(guide_path)
+        fig = rendering.build_guide_figure(image, alignment)
+        st.pyplot(fig)
+        plt.close(fig)
+    else:
+        st.info("No guide image yet.")
+
+    with st.expander(f"Solve log ({len(log)})"):
+        if log:
+            rows = [
+                {
+                    "role": entry.role,
+                    "ok": "yes" if entry.success else "no",
+                    "duration_s": round(entry.duration_s, 2),
+                    "message": entry.message or "",
+                }
+                for entry in reversed(log)
+            ]
+            st.dataframe(rows, hide_index=True)
+        else:
+            st.caption("No solve attempts yet.")
+
+
+if __name__ == "__main__":
+    main()
