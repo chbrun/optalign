@@ -49,6 +49,26 @@ position angles by hand).
 - Each phase must be delivered with its tests before moving to the next
 - Flat repo structure, modules clearly separated by responsibility
 
+## Architecture: engine vs. façade layers
+
+optalign is split into two conceptual layers:
+
+- **Engine (platform-agnostic core)**: `solving/`, `geometry/`, `core/`
+  (state machine, and any diagnostic/check services). Holds all computation
+  and orchestration logic. Must never import or depend on a specific
+  acquisition backend or GUI toolkit — exposed as plain functions,
+  dataclasses, or small service classes that any façade can call.
+- **Façade (platform-specific integration)**: `acquisition/indi_client.py`
+  (the current Ekos/INDI façade) and `gui/streamlit_app.py`. Talks to real
+  hardware/software (INDI server, Streamlit) and adapts engine inputs/
+  outputs to that platform.
+
+This split is what already motivates the "pure functions, independently
+testable from the GUI and INDI hardware" rule above — it is made explicit
+here because a **future façade for NINA** (a Windows-native imaging suite)
+is plausible, and every engine feature must stay reusable by that façade
+without modification.
+
 ## Target repo structure
 
 ```
@@ -195,6 +215,76 @@ before moving to the next. Commit at the end of each phase.
   - `GH_TOKEN` secret (classic token, `repo` scope) stored in Forgejo secrets
 - Verify that daily dev work (branches, WIP commits) stays private on Forgejo
   and that only tags trigger a clean publication
+
+### Phase 8 — Rotation alignment between imager and guide (orientation diagnostics)
+
+*Planned feature, documented ahead of time for a later phase — not yet
+scheduled for implementation. Builds on Phase 2 (geometry), Phase 4 (state
+machine) and Phase 5 (GUI); should not be started before those are in
+place.*
+
+**Context / rationale**
+
+- Not about guiding precision — PHD2 calibrates its own axes independently
+  of physical orientation, so this has no effect on guiding accuracy.
+- It is a framing-reproducibility, diagnostic, and guide-star-loss
+  anticipation convenience: knowing the rotational offset between the two
+  trains helps predict how a guide-star loss maps onto the imager's
+  framing, and helps physically re-seat the guide scope after handling.
+- Priority use case: **remote-setup diagnostics** — check that no mechanical
+  drift (guide scope slipping in its rings, etc.) has occurred, without
+  physical access to the hardware.
+
+**Angle delta computation** (engine layer, likely `geometry/`)
+
+- From the two WCS already produced by plate-solving (imager + guide),
+  extract each frame's position angle (PA) from its CD/PC matrix via
+  `astropy.wcs.utils`.
+- Compute the delta angle between the two PAs.
+- Define and document a sign/rotation-direction convention (clockwise vs.
+  counter-clockwise) so the reported delta is directly actionable — the
+  user must be able to read "rotate guide scope N° clockwise" off the
+  display without doing mental math.
+
+**"Compass" display** (façade layer, GUI)
+
+- A compass widget showing the angle delta continuously, in degrees.
+- Driven by periodic re-solve (~2-5 s), not live video — bounded by
+  plate-solve time, same constraint as the existing correction-vector loop.
+- Must visually converge to zero as the user manually rotates the guide
+  scope in its rings — this is the primary interactive use case.
+
+**Visual overlay — two levels**
+
+- a. **Light (interactive/live)**: compute the guide field's 4 corners,
+  transform them into the imager's pixel frame via WCS, draw the resulting
+  rectangle/parallelogram over the imager image. No resampling — cheap
+  enough for the live loop.
+- b. **Full (on-demand verification)**: real pixel reprojection of the guide
+  image into the imager's frame via the `reproject` package, RGB composite
+  (red = imager, green = guide, yellow = overlap). More expensive — reserved
+  for occasional fine-grained verification, not the live loop.
+
+**"Check" / remote diagnostic mode**
+
+- Dedicated command/mode: solve both cameras, compute the current delta,
+  compare it to a reference value recorded at the last validated alignment.
+- If `delta > configurable threshold`: flag a potential drift (mechanical,
+  guide-ring slippage, etc.).
+- Log the angle delta on every session (timestamped) for historization and
+  trend detection over time.
+- Leave an integration point for a **future Home Assistant hook** —
+  automatic alert if drift exceeds threshold. Not implemented now; the check
+  mode's output should be structured (e.g. a dataclass/JSON-serializable
+  result) so a future notifier can consume it without touching the engine.
+
+**Architecture constraint**
+
+- Must live in the **engine** layer (`geometry/` and/or `core/`), not in the
+  Ekos/INDI façade — see "Architecture: engine vs. façade layers" above.
+- Expose the delta computation and the check mode through a simple, reusable
+  interface (pure function(s) and/or a small service class/dataclass), so
+  any future façade (e.g. NINA) can call it unchanged.
 
 ## General acceptance criteria
 
