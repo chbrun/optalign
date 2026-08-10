@@ -33,6 +33,11 @@ jobs:
           # here avoids recompiling on every push (see CI discussion,
           # 2026-08-10).
           export PIP_CACHE_DIR="$HOME/.cache/optalign-pip"
+          # Runner has 8 CPUs but source builds (numpy/astropy) default to a
+          # single compile job unless told otherwise; -j4 parallelizes
+          # without starving other work on the host.
+          export MAKEFLAGS="-j4"
+          export NPY_NUM_BUILD_JOBS=4
           python3 -m venv .venv
           . .venv/bin/activate
           python -m pip install --upgrade pip
