@@ -197,9 +197,11 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
     # -- PyIndi.BaseClient callbacks ----------------------------------------------
 
     def serverConnected(self) -> None:
+        """PyIndi.BaseClient callback: fires once the TCP handshake succeeds."""
         self._connected_event.set()
 
     def serverDisconnected(self, code: int) -> None:
+        """PyIndi.BaseClient callback: fires on any server disconnect, intentional or not."""
         # Fired on pyindi-client's own event thread, so blocking here with the
         # backoff sleep doesn't stall the caller of connect()/capture().
         logger.warning("INDI server disconnected (code=%s); attempting reconnection", code)
@@ -209,6 +211,7 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
         self._reconnect()
 
     def newDevice(self, base_device: PyIndi.BaseDevice) -> None:
+        """PyIndi.BaseClient callback: fires once per device the server announces."""
         device_name = base_device.getDeviceName()
         role = self._role_for_device(device_name)
         if role is not None:
@@ -222,6 +225,7 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
             self.connectDevice(device_name)
 
     def newProperty(self, prop) -> None:
+        """PyIndi.BaseClient callback: fires once per property, with its current value."""
         device_name = prop.getDeviceName()
         role = self._role_for_device(device_name)
         if role is not None and prop.getName() == "CCD_EXPOSURE":
@@ -237,6 +241,7 @@ class INDIAcquisitionClient(PyIndi.BaseClient):
                 self._update_mount_radec(prop)
 
     def updateProperty(self, prop) -> None:
+        """PyIndi.BaseClient callback: fires whenever a property's value changes."""
         device_name = prop.getDeviceName()
         if (
             device_name == self._mount_device

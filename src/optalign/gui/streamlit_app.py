@@ -42,6 +42,7 @@ DEFAULT_REFRESH_INTERVAL_S = 5.0
 
 
 def main() -> None:
+    """Streamlit entry point — builds the sidebar and the auto-refreshing alignment panel."""
     st.set_page_config(page_title="optalign", layout="wide")
     st.title("optalign — imager/guide alignment")
 

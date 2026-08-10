@@ -28,6 +28,8 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class AstapConfig:
+    """Mirrors the ``astap:`` section of ``config/example.yaml``."""
+
     binary_path: str
     index_path: str | None
     timeout: float
@@ -37,6 +39,8 @@ class AstapConfig:
 
 @dataclass(frozen=True)
 class IndiConfig:
+    """Mirrors the ``indi:`` section of ``config/example.yaml``."""
+
     server_host: str
     server_port: int
     imager_device: str
@@ -46,6 +50,8 @@ class IndiConfig:
 
 @dataclass(frozen=True)
 class CaptureConfig:
+    """Mirrors one role's block (``capture.imager``/``capture.guide``)."""
+
     exposure_s: float
     gain: float | None = None
     bin_x: int = 1
@@ -59,6 +65,8 @@ class CaptureConfig:
 
 @dataclass(frozen=True)
 class AlignmentConfig:
+    """Mirrors the ``alignment:`` section of ``config/example.yaml``."""
+
     tolerance_arcmin: float
     refresh_interval_s: float
     guide_solve_radius_hint_deg: float | None = None
@@ -66,6 +74,8 @@ class AlignmentConfig:
 
 @dataclass(frozen=True)
 class AppConfig:
+    """The fully parsed contents of an ``optalign`` YAML config file."""
+
     astap: AstapConfig
     indi: IndiConfig
     optics: dict[str, OpticsFallback]
