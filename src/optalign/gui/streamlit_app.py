@@ -77,9 +77,14 @@ def _render_sidebar() -> None:
         st.divider()
         _render_connection_section()
         st.divider()
-        _render_settings_form()
-        st.divider()
+        # Actions (the buttons used while actively adjusting alignment) come
+        # right after Connection, above the long settings form — so they're
+        # reachable without scrolling past capture/exposure knobs that are
+        # set once and rarely touched again during a live session.
         _render_actions_section()
+        st.divider()
+        with st.expander("Capture & alignment settings"):
+            _render_settings_form()
 
 
 def _render_config_section() -> None:
@@ -163,7 +168,6 @@ def _handle_disconnect() -> None:
 
 
 def _render_settings_form() -> None:
-    st.subheader("Capture & alignment settings")
     app_config: AppConfig | None = st.session_state.get("app_config")
     if app_config is None:
         st.caption("Load a config to edit settings.")
@@ -416,31 +420,39 @@ def _render_alignment_panel() -> None:
 
     st.caption(f"State: {state.value}")
 
-    if alignment is not None:
-        tier = rendering.tolerance_tier(alignment.distance_arcmin, tolerance_arcmin)
-        st.markdown(
-            f"### :{tier}[{alignment.distance_arcmin:.2f} arcmin "
-            f"({alignment.distance_percent_fov:.1f}% FOV)]"
-        )
-    else:
-        st.info("Waiting for the first guide solve...")
-
     if error and state == State.ERROR:
         st.error(error)
 
-    _render_orientation_compass(machine, machine_config)
+    # Side by side rather than stacked: both the correction arrow and the
+    # rotation compass are meant to be watched *while* physically nudging
+    # hardware (rings/mount), so neither should require scrolling or an
+    # extra click to see once the other is visible.
+    image_col, compass_col = st.columns([2, 1])
 
-    if guide_path is not None and guide_path.exists():
-        try:
-            image = fits.getdata(guide_path)
-            fig = rendering.build_guide_figure(image, alignment)
-        except Exception as exc:  # noqa: BLE001 — a corrupted FITS must not break the fragment
-            st.error(f"Could not render guide image: {exc}")
+    with image_col:
+        if alignment is not None:
+            tier = rendering.tolerance_tier(alignment.distance_arcmin, tolerance_arcmin)
+            st.markdown(
+                f"### :{tier}[{alignment.distance_arcmin:.2f} arcmin "
+                f"({alignment.distance_percent_fov:.1f}% FOV)]"
+            )
         else:
-            st.pyplot(fig)
-            plt.close(fig)
-    else:
-        st.info("No guide image yet.")
+            st.info("Waiting for the first guide solve...")
+
+        if guide_path is not None and guide_path.exists():
+            try:
+                image = fits.getdata(guide_path)
+                fig = rendering.build_guide_figure(image, alignment)
+            except Exception as exc:  # noqa: BLE001 — a corrupted FITS must not break the fragment
+                st.error(f"Could not render guide image: {exc}")
+            else:
+                st.pyplot(fig)
+                plt.close(fig)
+        else:
+            st.info("No guide image yet.")
+
+    with compass_col:
+        _render_orientation_compass(machine, machine_config)
 
     _render_overlay_section(machine)
 
@@ -473,65 +485,70 @@ def _render_orientation_compass(
     machine: StateMachine, machine_config: StateMachineConfig | None
 ) -> None:
     """Phase 8 rotation-alignment diagnostic — informational only, no effect
-    on guiding accuracy or the positional correction shown above."""
+    on guiding accuracy or the positional correction shown above.
+
+    Rendered directly (no expander): CLAUDE.md's Phase 8 spec calls this out
+    as "the primary interactive use case" for watching it converge to zero
+    live while turning the guide ring by hand, which only works if it's
+    visible without an extra click.
+    """
     orientation = machine.last_orientation
     if orientation is None:
+        st.caption("Rotation: waiting for the first guide solve...")
         return
 
     drift_threshold_degrees = machine_config.drift_threshold_degrees if machine_config else 2.0
     reference = machine.reference_delta_degrees
     reference_caption = f"{reference:+.1f}°" if reference is not None else "0° (none recorded)"
     flip_caption = (
-        " — optical flip detected between the two trains" if orientation.flip_detected else ""
+        " — optical flip detected" if orientation.flip_detected else ""
     )
 
-    with st.expander("Rotation delta (guide vs imager)", expanded=False):
-        st.caption(
-            f"delta={orientation.delta_degrees:+.1f}°, reference={reference_caption}"
-            f"{flip_caption}"
-        )
-        compass_fig = rendering.build_compass_figure(
-            machine.orientation_drift_degrees, drift_threshold_degrees
-        )
-        st.pyplot(compass_fig)
-        plt.close(compass_fig)
+    st.caption(
+        f"delta={orientation.delta_degrees:+.1f}°, reference={reference_caption}{flip_caption}"
+    )
+    compass_fig = rendering.build_compass_figure(
+        machine.orientation_drift_degrees, drift_threshold_degrees
+    )
+    st.pyplot(compass_fig)
+    plt.close(compass_fig)
 
-        if st.button(
-            "Run orientation check now",
-            help=(
-                "Records a timestamped drift-vs-reference diagnostic "
-                "(Phase 8.3, informational only) — logged to the history "
-                "file below if one is configured in settings."
-            ),
-        ):
-            check_result = machine.run_orientation_check()
-            if check_result is not None:
-                tier = "red" if check_result.drift_detected else "green"
-                st.markdown(
-                    f":{tier}[drift {check_result.drift_degrees:+.1f}° "
-                    f"(threshold {check_result.threshold_degrees:.1f}°)]"
-                )
+    if st.button(
+        "Run orientation check now",
+        help=(
+            "Records a timestamped drift-vs-reference diagnostic "
+            "(Phase 8.3, informational only) — logged to the history "
+            "file below if one is configured in settings."
+        ),
+    ):
+        check_result = machine.run_orientation_check()
+        if check_result is not None:
+            tier = "red" if check_result.drift_detected else "green"
+            st.markdown(
+                f":{tier}[drift {check_result.drift_degrees:+.1f}° "
+                f"(threshold {check_result.threshold_degrees:.1f}°)]"
+            )
 
-        history_path = machine_config.orientation_history_path if machine_config else None
-        if history_path:
-            history = read_check_history(history_path)
-            with st.expander(f"Orientation check history ({len(history)})"):
-                if history:
-                    rows = [
-                        {
-                            "time": time.strftime(
-                                "%Y-%m-%d %H:%M:%S", time.localtime(entry.timestamp)
-                            ),
-                            "drift_deg": round(entry.drift_degrees, 2),
-                            "threshold_deg": round(entry.threshold_degrees, 2),
-                            "drift_detected": "yes" if entry.drift_detected else "no",
-                            "flip_detected": "yes" if entry.flip_detected else "no",
-                        }
-                        for entry in reversed(history)
-                    ]
-                    st.dataframe(rows, hide_index=True)
-                else:
-                    st.caption("No checks run yet.")
+    history_path = machine_config.orientation_history_path if machine_config else None
+    if history_path:
+        history = read_check_history(history_path)
+        with st.expander(f"Orientation check history ({len(history)})"):
+            if history:
+                rows = [
+                    {
+                        "time": time.strftime(
+                            "%Y-%m-%d %H:%M:%S", time.localtime(entry.timestamp)
+                        ),
+                        "drift_deg": round(entry.drift_degrees, 2),
+                        "threshold_deg": round(entry.threshold_degrees, 2),
+                        "drift_detected": "yes" if entry.drift_detected else "no",
+                        "flip_detected": "yes" if entry.flip_detected else "no",
+                    }
+                    for entry in reversed(history)
+                ]
+                st.dataframe(rows, hide_index=True)
+            else:
+                st.caption("No checks run yet.")
 
 
 def _render_overlay_section(machine: StateMachine) -> None:
