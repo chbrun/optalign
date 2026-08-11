@@ -11,7 +11,7 @@ import pytest
 from matplotlib.figure import Figure
 
 from optalign.geometry.alignment import AlignmentResult
-from optalign.gui.rendering import build_guide_figure, tolerance_tier
+from optalign.gui.rendering import build_compass_figure, build_guide_figure, tolerance_tier
 
 
 def _alignment(distance_arcmin: float) -> AlignmentResult:
@@ -67,3 +67,47 @@ def test_build_guide_figure_with_alignment_draws_arrow():
     ax = fig.axes[0]
     assert len(ax.images) == 1
     assert len(ax.texts) == 1
+
+
+def test_build_compass_figure_without_drift_has_no_needle():
+    fig = build_compass_figure(None, drift_threshold_degrees=2.0)
+
+    ax = fig.axes[0]
+    assert len(ax.texts) == 0
+    assert ax.get_title() == "—"
+
+
+def test_build_compass_figure_zero_drift_points_up():
+    fig = build_compass_figure(0.0, drift_threshold_degrees=2.0)
+
+    ax = fig.axes[0]
+    assert len(ax.texts) == 1
+    tip_x, tip_y = ax.texts[0].xy
+    assert tip_x == pytest.approx(0.0, abs=1e-9)
+    assert tip_y == pytest.approx(1.0, abs=1e-9)
+
+
+def test_build_compass_figure_needle_rotates_clockwise_on_screen():
+    # 90 degrees of drift should point the needle from 12 o'clock to 3
+    # o'clock (screen-right), matching the documented clockwise convention.
+    fig = build_compass_figure(90.0, drift_threshold_degrees=2.0)
+
+    tip_x, tip_y = fig.axes[0].texts[0].xy
+    assert tip_x == pytest.approx(1.0, abs=1e-9)
+    assert tip_y == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("drift_degrees", "threshold", "expected_color"),
+    [
+        (1.0, 2.0, "green"),
+        (3.0, 2.0, "orange"),
+        (5.0, 2.0, "red"),
+    ],
+)
+def test_build_compass_figure_color_matches_tolerance_tier(
+    drift_degrees, threshold, expected_color
+):
+    fig = build_compass_figure(drift_degrees, drift_threshold_degrees=threshold)
+
+    assert fig.axes[0].title.get_color() == expected_color

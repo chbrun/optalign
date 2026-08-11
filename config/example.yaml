@@ -62,6 +62,14 @@ alignment:
   refresh_interval_s: 3
   # Optional ASTAP search-radius hint (degrees) for the guide solve.
   # guide_solve_radius_hint_deg: 2.0
+  # Rotation-alignment diagnostics (Phase 8, informational only — has no
+  # effect on guiding accuracy or the positional correction above).
+  # How far the guide/imager rotation delta may drift from the recorded
+  # reference before the GUI compass turns red.
+  # drift_threshold_degrees: 2.0
+  # Rotation delta (degrees) recorded as the "aligned" baseline via the
+  # GUI's "Set orientation reference" button. Omit to target zero delta.
+  # reference_delta_degrees: 0.0
 
 storage:
   # Folder for temporary FITS captured during acquisition (auto-cleaned).

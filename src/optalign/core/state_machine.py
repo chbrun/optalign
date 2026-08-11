@@ -25,7 +25,13 @@ from optalign.core.models import (
     State,
     StateMachineConfig,
 )
-from optalign.geometry.alignment import AlignmentResult, compute_alignment_vector
+from optalign.geometry.alignment import (
+    AlignmentResult,
+    OrientationResult,
+    compute_alignment_vector,
+    compute_orientation_delta,
+    normalize_angle_degrees,
+)
 from optalign.solving import astap
 from optalign.solving.models import SolveResult
 
@@ -70,6 +76,8 @@ class StateMachine:
         self._last_guide_radec: tuple[float, float] | None = None
         self._last_guide_fits_path: Path | None = None
         self._last_alignment: AlignmentResult | None = None
+        self._last_orientation: OrientationResult | None = None
+        self._reference_delta_degrees: float | None = config.reference_delta_degrees
         self._last_error: str | None = None
         self._solve_log: deque[SolveLogEntry] = deque(maxlen=_SOLVE_LOG_MAXLEN)
 
@@ -84,6 +92,49 @@ class StateMachine:
     def last_alignment(self) -> AlignmentResult | None:
         with self._lock:
             return self._last_alignment
+
+    @property
+    def last_orientation(self) -> OrientationResult | None:
+        with self._lock:
+            return self._last_orientation
+
+    @property
+    def reference_delta_degrees(self) -> float | None:
+        """Rotation delta recorded as the "aligned" baseline, if any.
+
+        ``None`` means no reference has been recorded yet, in which case
+        :attr:`orientation_drift_degrees` treats zero delta as the target —
+        matching the compass's "converge to zero" default behavior.
+        """
+        with self._lock:
+            return self._reference_delta_degrees
+
+    @property
+    def orientation_drift_degrees(self) -> float | None:
+        """Current orientation delta minus the reference, wrapped to (-180, 180].
+
+        ``None`` until the first orientation is computed (i.e. until both an
+        imager and a guide solve are cached).
+        """
+        with self._lock:
+            orientation = self._last_orientation
+            reference = self._reference_delta_degrees
+        if orientation is None:
+            return None
+        return normalize_angle_degrees(orientation.delta_degrees - (reference or 0.0))
+
+    def set_orientation_reference(self) -> float | None:
+        """Record the current orientation delta as the new drift-check baseline.
+
+        Returns the newly recorded reference, or ``None`` if no orientation
+        has been computed yet (nothing to record) — the caller can use that
+        to tell the user to wait for a guide solve first.
+        """
+        with self._lock:
+            if self._last_orientation is None:
+                return None
+            self._reference_delta_degrees = self._last_orientation.delta_degrees
+            return self._reference_delta_degrees
 
     @property
     def last_error_message(self) -> str | None:
@@ -275,8 +326,10 @@ class StateMachine:
             guide_image_shape=guide_shape,
             tolerance_arcmin=self._config.tolerance_arcmin,
         )
+        orientation = compute_orientation_delta(imager_wcs, guide_wcs)
         with self._lock:
             self._last_alignment = alignment
+            self._last_orientation = orientation
             self._last_error = None
             self._state = State.ALIGNED if alignment.in_tolerance else State.MISALIGNED
 

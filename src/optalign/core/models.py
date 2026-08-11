@@ -63,6 +63,8 @@ class StateMachineConfig:
     tolerance_arcmin: float = 5.0
     refresh_interval_s: float = 3.0
     guide_solve_radius_hint_deg: float | None = None
+    drift_threshold_degrees: float = 2.0
+    reference_delta_degrees: float | None = None
 
 
 @dataclass(frozen=True)

@@ -53,6 +53,8 @@ alignment:
   tolerance_arcmin: 5.0
   refresh_interval_s: 3
   guide_solve_radius_hint_deg: 2.0
+  drift_threshold_degrees: 1.5
+  reference_delta_degrees: 42.0
 
 storage:
   temp_fits_dir: /tmp/optalign
@@ -127,6 +129,8 @@ def test_load_config_valid_full_yaml(tmp_path):
     assert cfg.alignment.tolerance_arcmin == pytest.approx(5.0)
     assert cfg.alignment.refresh_interval_s == pytest.approx(3.0)
     assert cfg.alignment.guide_solve_radius_hint_deg == pytest.approx(2.0)
+    assert cfg.alignment.drift_threshold_degrees == pytest.approx(1.5)
+    assert cfg.alignment.reference_delta_degrees == pytest.approx(42.0)
 
     assert cfg.temp_fits_dir == Path("/tmp/optalign")
 
@@ -141,6 +145,8 @@ def test_load_config_valid_full_yaml(tmp_path):
         tolerance_arcmin=5.0,
         refresh_interval_s=3.0,
         guide_solve_radius_hint_deg=2.0,
+        drift_threshold_degrees=1.5,
+        reference_delta_degrees=42.0,
     )
 
 
@@ -155,6 +161,8 @@ def test_load_config_missing_optional_fields_use_defaults(tmp_path):
     assert cfg.capture["imager"].bin_y == 1
     assert cfg.optics_fallback("imager") == OpticsFallback()
     assert cfg.alignment.guide_solve_radius_hint_deg is None
+    assert cfg.alignment.drift_threshold_degrees == pytest.approx(2.0)
+    assert cfg.alignment.reference_delta_degrees is None
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,8 @@ without hardware or the optional ``indi`` extra installed, same spirit as
 
 from __future__ import annotations
 
+import math
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -63,5 +65,43 @@ def build_guide_figure(image: np.ndarray, alignment: AlignmentResult | None) -> 
 
     ax.set_xticks([])
     ax.set_yticks([])
+    fig.tight_layout()
+    return fig
+
+
+def build_compass_figure(drift_degrees: float | None, drift_threshold_degrees: float) -> Figure:
+    """Render a small compass dial for the guide/imager rotation drift.
+
+    Purely a display convention (needle at 12 o'clock = zero drift, rotating
+    clockwise on screen as ``drift_degrees`` increases) — it does not claim
+    that turning the physical guide ring clockwise reduces the drift; see
+    ``geometry.alignment.compute_orientation_delta`` for why that mapping
+    isn't guaranteed. The primary interactive use is watching the needle
+    converge to 12 o'clock while turning the ring by hand.
+
+    ``drift_degrees`` is ``None`` before the first orientation is computed
+    (no imager+guide WCS pair yet), in which case the dial is drawn empty.
+    """
+    fig, ax = plt.subplots(figsize=(2.2, 2.2), subplot_kw={"aspect": "equal"})
+    ax.add_patch(plt.Circle((0, 0), 1.0, fill=False, color="gray", linewidth=1.5))
+    ax.plot(0, 1, marker="^", color="gray", markersize=6)  # zero-drift reference mark
+
+    if drift_degrees is not None:
+        tier = tolerance_tier(abs(drift_degrees), drift_threshold_degrees)
+        math_angle = math.radians(90.0 - drift_degrees)
+        tip = (math.cos(math_angle), math.sin(math_angle))
+        ax.annotate(
+            "",
+            xy=tip,
+            xytext=(0, 0),
+            arrowprops={"arrowstyle": "->", "color": tier, "linewidth": 2.5},
+        )
+        ax.set_title(f"{drift_degrees:+.1f}°", color=tier, fontsize=13)
+    else:
+        ax.set_title("—", fontsize=13)
+
+    ax.set_xlim(-1.3, 1.3)
+    ax.set_ylim(-1.3, 1.3)
+    ax.axis("off")
     fig.tight_layout()
     return fig

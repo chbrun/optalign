@@ -750,3 +750,73 @@ def test_state_readable_from_another_thread_while_loop_runs(tmp_path):
     machine.stop_guide_loop()
 
     assert errors == []
+
+
+def test_guide_iteration_computes_orientation_delta(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    imager_wcs = _wcs_a()
+    guide_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(50.5, 40.5), pixel_scale_deg=1 / 3600, rotation_deg=30.0
+    )
+    solver.queue("imager", _success(imager_wcs, 10.0, 20.0))
+    solver.queue("guide", _success(guide_wcs, 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine.request_imager_solve()
+    machine._run_guide_iteration()
+
+    assert machine.last_orientation is not None
+    assert machine.last_orientation.delta_degrees == pytest.approx(30.0)
+
+
+def test_last_orientation_none_before_any_guide_solve(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.last_orientation is None
+    assert machine.orientation_drift_degrees is None
+
+
+def test_set_orientation_reference_returns_none_without_orientation(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.set_orientation_reference() is None
+    assert machine.reference_delta_degrees is None
+
+
+def test_set_orientation_reference_zeroes_drift(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    imager_wcs = _wcs_a()
+    guide_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(50.5, 40.5), pixel_scale_deg=1 / 3600, rotation_deg=30.0
+    )
+    solver.queue("imager", _success(imager_wcs, 10.0, 20.0))
+    solver.queue("guide", _success(guide_wcs, 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+    machine.request_imager_solve()
+    machine._run_guide_iteration()
+
+    # No reference recorded yet -> drift is measured against zero.
+    assert machine.orientation_drift_degrees == pytest.approx(30.0)
+
+    recorded = machine.set_orientation_reference()
+
+    assert recorded == pytest.approx(30.0)
+    assert machine.reference_delta_degrees == pytest.approx(30.0)
+    assert machine.orientation_drift_degrees == pytest.approx(0.0, abs=1e-9)
+
+
+def test_reference_delta_degrees_seeded_from_config(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path),
+        config=_config(reference_delta_degrees=12.5),
+        solve_fn=FakeSolver(),
+    )
+    assert machine.reference_delta_degrees == pytest.approx(12.5)

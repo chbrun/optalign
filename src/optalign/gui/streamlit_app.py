@@ -212,6 +212,15 @@ def _render_settings_form() -> None:
                 "and ALIGNED/MISALIGNED will rarely be visible."
             ),
         )
+        drift_threshold_degrees = st.number_input(
+            "Rotation drift threshold (deg)",
+            min_value=0.1,
+            value=float(defaults.drift_threshold_degrees),
+            help=(
+                "Informational only (Phase 8) — has no effect on guiding "
+                "accuracy. Controls when the rotation compass turns orange/red."
+            ),
+        )
 
         if st.form_submit_button("Apply settings"):
             new_config = StateMachineConfig(
@@ -236,6 +245,10 @@ def _render_settings_form() -> None:
                 tolerance_arcmin=tolerance_arcmin,
                 refresh_interval_s=refresh_interval_s,
                 guide_solve_radius_hint_deg=defaults.guide_solve_radius_hint_deg,
+                drift_threshold_degrees=drift_threshold_degrees,
+                # Not a form field: only the "Set orientation reference"
+                # action (in the actions section) updates this value.
+                reference_delta_degrees=defaults.reference_delta_degrees,
             )
             # Keep app_config in sync with what was just applied, so a
             # subsequent "Save settings" persists these values rather than
@@ -260,6 +273,8 @@ def _render_settings_form() -> None:
                     tolerance_arcmin=tolerance_arcmin,
                     refresh_interval_s=refresh_interval_s,
                     guide_solve_radius_hint_deg=app_config.alignment.guide_solve_radius_hint_deg,
+                    drift_threshold_degrees=drift_threshold_degrees,
+                    reference_delta_degrees=app_config.alignment.reference_delta_degrees,
                 ),
             )
             _apply_settings(new_config, new_app_config)
@@ -337,6 +352,38 @@ def _render_actions_section() -> None:
     if machine is not None and not machine.has_imager_solve:
         st.caption("No imager solve yet — click 're-solve imager' before starting the loop.")
 
+    if st.button(
+        "Set orientation reference",
+        disabled=machine is None or machine.last_orientation is None,
+        help=(
+            "Record the current guide/imager rotation delta as the compass's "
+            "zero point (Phase 8, informational only)."
+        ),
+    ):
+        _handle_set_reference(machine)
+
+
+def _handle_set_reference(machine: StateMachine) -> None:
+    reference = machine.set_orientation_reference()
+    if reference is None:
+        st.warning("No orientation computed yet — wait for a guide solve first.")
+        return
+
+    app_config: AppConfig | None = st.session_state.get("app_config")
+    if app_config is not None:
+        st.session_state["app_config"] = dataclasses.replace(
+            app_config,
+            alignment=dataclasses.replace(
+                app_config.alignment, reference_delta_degrees=reference
+            ),
+        )
+    machine_config: StateMachineConfig | None = st.session_state.get("state_machine_config")
+    if machine_config is not None:
+        st.session_state["state_machine_config"] = dataclasses.replace(
+            machine_config, reference_delta_degrees=reference
+        )
+    st.success(f"Orientation reference set to {reference:+.1f}°.")
+
 
 # -- main panel (auto-refreshing fragment) --------------------------------------
 
@@ -368,6 +415,8 @@ def _render_alignment_panel() -> None:
 
     if error and state == State.ERROR:
         st.error(error)
+
+    _render_orientation_compass(machine, machine_config)
 
     if guide_path is not None and guide_path.exists():
         try:
@@ -404,6 +453,34 @@ def _render_alignment_panel() -> None:
         imager_path=machine.last_imager_fits_path,
         guide_path=guide_path,
     )
+
+
+def _render_orientation_compass(
+    machine: StateMachine, machine_config: StateMachineConfig | None
+) -> None:
+    """Phase 8 rotation-alignment diagnostic — informational only, no effect
+    on guiding accuracy or the positional correction shown above."""
+    orientation = machine.last_orientation
+    if orientation is None:
+        return
+
+    drift_threshold_degrees = machine_config.drift_threshold_degrees if machine_config else 2.0
+    reference = machine.reference_delta_degrees
+    reference_caption = f"{reference:+.1f}°" if reference is not None else "0° (none recorded)"
+    flip_caption = (
+        " — optical flip detected between the two trains" if orientation.flip_detected else ""
+    )
+
+    with st.expander("Rotation delta (guide vs imager)", expanded=False):
+        st.caption(
+            f"delta={orientation.delta_degrees:+.1f}°, reference={reference_caption}"
+            f"{flip_caption}"
+        )
+        compass_fig = rendering.build_compass_figure(
+            machine.orientation_drift_degrees, drift_threshold_degrees
+        )
+        st.pyplot(compass_fig)
+        plt.close(compass_fig)
 
 
 def _render_snapshot_export(

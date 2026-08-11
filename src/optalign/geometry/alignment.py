@@ -123,6 +123,16 @@ class OrientationResult:
     flip_detected: bool
 
 
+def normalize_angle_degrees(angle_degrees: float) -> float:
+    """Wrap an angle, in degrees, to the signed range ``(-180, 180]``.
+
+    Shared by :func:`compute_orientation_delta` and, later, drift-vs-reference
+    computations (Phase 8 check mode / compass) so every angle difference in
+    the codebase wraps the same way.
+    """
+    return (angle_degrees + 180.0) % 360.0 - 180.0
+
+
 def position_angle_degrees(wcs: WCS) -> float:
     """Angle of a WCS's pixel +x axis within its own local tangent plane.
 
@@ -167,7 +177,7 @@ def compute_orientation_delta(imager_wcs: WCS, guide_wcs: WCS) -> OrientationRes
     """
     imager_pa = position_angle_degrees(imager_wcs)
     guide_pa = position_angle_degrees(guide_wcs)
-    delta_degrees = (guide_pa - imager_pa + 180.0) % 360.0 - 180.0
+    delta_degrees = normalize_angle_degrees(guide_pa - imager_pa)
 
     imager_flipped = np.linalg.det(imager_wcs.pixel_scale_matrix) > 0
     guide_flipped = np.linalg.det(guide_wcs.pixel_scale_matrix) > 0
