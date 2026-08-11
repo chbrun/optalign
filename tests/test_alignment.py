@@ -182,6 +182,66 @@ def test_logs_flip_detection(caplog):
     assert "flip detected: True" in caplog.text
 
 
+def test_position_angle_matches_rotation_deg():
+    # With flip_x=False, rotation_deg=0 gives CD = [[-s, 0], [0, s]], whose
+    # first column has angle atan2(0, -s) = 180 deg; a further rotation_deg
+    # then adds directly to that base angle (mod the final (-180, 180] wrap).
+    wcs_no_rotation = _make_wcs(crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600)
+    wcs_90 = _make_wcs(
+        crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600, rotation_deg=90.0
+    )
+
+    assert alignment.position_angle_degrees(wcs_no_rotation) == pytest.approx(180.0)
+    assert alignment.position_angle_degrees(wcs_90) == pytest.approx(-90.0)  # 90+180, wrapped
+
+
+def test_orientation_delta_zero_for_identical_wcs():
+    wcs = _make_wcs(crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600)
+
+    result = alignment.compute_orientation_delta(wcs, wcs)
+
+    assert result.delta_degrees == pytest.approx(0.0, abs=1e-9)
+    assert result.flip_detected is False
+
+
+def test_orientation_delta_matches_relative_rotation():
+    # The base-angle offset from rotation_deg=0 is identical for both WCS,
+    # so it cancels in the delta: only the relative rotation should survive.
+    imager_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600, rotation_deg=10.0
+    )
+    guide_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600, rotation_deg=100.0
+    )
+
+    result = alignment.compute_orientation_delta(imager_wcs, guide_wcs)
+
+    assert result.delta_degrees == pytest.approx(90.0)
+    assert result.flip_detected is False
+
+
+def test_orientation_delta_wraps_to_signed_range():
+    imager_wcs = _make_wcs(crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600)
+    guide_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600, rotation_deg=270.0
+    )
+
+    result = alignment.compute_orientation_delta(imager_wcs, guide_wcs)
+
+    assert result.delta_degrees == pytest.approx(-90.0)
+
+
+def test_orientation_delta_detects_flip():
+    imager_wcs = _make_wcs(crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600)
+    guide_flipped = _make_wcs(
+        crval=(10.0, 20.0), crpix=(1.0, 1.0), pixel_scale_deg=1 / 3600, flip_x=True
+    )
+
+    result = alignment.compute_orientation_delta(imager_wcs, guide_flipped)
+
+    assert result.flip_detected is True
+
+
 IMAGER_INI = """\
 PLTSOLVD=T
 CRPIX1= 1.5310000000000000E+003
@@ -243,3 +303,7 @@ def test_integration_with_phase1_solve_results(tmp_path, monkeypatch):
     assert isinstance(result, alignment.AlignmentResult)
     assert math.isfinite(result.distance_arcmin)
     assert result.distance_percent_fov >= 0.0
+
+    orientation = alignment.compute_orientation_delta(imager_result.wcs, guide_result.wcs)
+    assert isinstance(orientation, alignment.OrientationResult)
+    assert math.isfinite(orientation.delta_degrees)
