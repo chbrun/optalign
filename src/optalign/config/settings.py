@@ -78,6 +78,9 @@ class AlignmentConfig:
     # Path to a JSONL history log of "check" runs (core.orientation_check).
     # None disables history logging.
     orientation_history_path: str | None = None
+    # Home Assistant webhook URL notified on each "Run orientation check
+    # now" (core.notifiers). None disables the notification.
+    home_assistant_webhook_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,7 @@ class AppConfig:
             drift_threshold_degrees=self.alignment.drift_threshold_degrees,
             reference_delta_degrees=self.alignment.reference_delta_degrees,
             orientation_history_path=self.alignment.orientation_history_path,
+            home_assistant_webhook_url=self.alignment.home_assistant_webhook_url,
         )
 
 
@@ -177,6 +181,7 @@ def save_config(app_config: AppConfig, path: str | Path) -> None:
             "drift_threshold_degrees": app_config.alignment.drift_threshold_degrees,
             "reference_delta_degrees": app_config.alignment.reference_delta_degrees,
             "orientation_history_path": app_config.alignment.orientation_history_path,
+            "home_assistant_webhook_url": app_config.alignment.home_assistant_webhook_url,
         },
         "storage": {
             "temp_fits_dir": str(app_config.temp_fits_dir),
@@ -221,6 +226,7 @@ def _build_app_config(data: dict[str, Any]) -> AppConfig:
         drift_threshold_degrees=float(alignment_data.get("drift_threshold_degrees", 2.0)),
         reference_delta_degrees=_optional_float(alignment_data.get("reference_delta_degrees")),
         orientation_history_path=alignment_data.get("orientation_history_path"),
+        home_assistant_webhook_url=alignment_data.get("home_assistant_webhook_url"),
     )
     temp_fits_dir = Path(_require(storage_data, "temp_fits_dir", "storage"))
 

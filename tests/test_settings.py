@@ -56,6 +56,7 @@ alignment:
   drift_threshold_degrees: 1.5
   reference_delta_degrees: 42.0
   orientation_history_path: /tmp/optalign/orientation_history.jsonl
+  home_assistant_webhook_url: http://homeassistant.local:8123/api/webhook/optalign
 
 storage:
   temp_fits_dir: /tmp/optalign
@@ -133,6 +134,10 @@ def test_load_config_valid_full_yaml(tmp_path):
     assert cfg.alignment.drift_threshold_degrees == pytest.approx(1.5)
     assert cfg.alignment.reference_delta_degrees == pytest.approx(42.0)
     assert cfg.alignment.orientation_history_path == "/tmp/optalign/orientation_history.jsonl"
+    assert (
+        cfg.alignment.home_assistant_webhook_url
+        == "http://homeassistant.local:8123/api/webhook/optalign"
+    )
 
     assert cfg.temp_fits_dir == Path("/tmp/optalign")
 
@@ -150,6 +155,7 @@ def test_load_config_valid_full_yaml(tmp_path):
         drift_threshold_degrees=1.5,
         reference_delta_degrees=42.0,
         orientation_history_path="/tmp/optalign/orientation_history.jsonl",
+        home_assistant_webhook_url="http://homeassistant.local:8123/api/webhook/optalign",
     )
 
 
@@ -167,6 +173,7 @@ def test_load_config_missing_optional_fields_use_defaults(tmp_path):
     assert cfg.alignment.drift_threshold_degrees == pytest.approx(2.0)
     assert cfg.alignment.reference_delta_degrees is None
     assert cfg.alignment.orientation_history_path is None
+    assert cfg.alignment.home_assistant_webhook_url is None
 
 
 @pytest.mark.parametrize(

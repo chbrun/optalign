@@ -73,6 +73,10 @@ alignment:
   # JSONL history log for the "Run orientation check now" diagnostic
   # (core.orientation_check). Omit to disable history logging.
   # orientation_history_path: /tmp/optalign/orientation_history.jsonl
+  # Home Assistant webhook URL (or any endpoint accepting a JSON POST)
+  # notified with the CheckResult on each "Run orientation check now"
+  # (core.notifiers). Omit to disable the notification.
+  # home_assistant_webhook_url: http://homeassistant.local:8123/api/webhook/optalign_orientation_check
 
 storage:
   # Folder for temporary FITS captured during acquisition (auto-cleaned).

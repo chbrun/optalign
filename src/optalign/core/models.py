@@ -66,6 +66,7 @@ class StateMachineConfig:
     drift_threshold_degrees: float = 2.0
     reference_delta_degrees: float | None = None
     orientation_history_path: str | Path | None = None
+    home_assistant_webhook_url: str | None = None
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ user actions through the engine's existing public API.
 from __future__ import annotations
 
 import dataclasses
+import io
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from optalign.config.settings import (
     save_config,
 )
 from optalign.core.models import SolveLogEntry, State, StateMachineConfig
+from optalign.core.notifiers import home_assistant_webhook_notifier
 from optalign.core.orientation_check import read_check_history
 from optalign.core.state_machine import StateMachine
 from optalign.geometry import overlay
@@ -55,6 +57,7 @@ def main() -> None:
     st.session_state.setdefault("state_machine", None)
     st.session_state.setdefault("state_machine_config", None)
     st.session_state.setdefault("snapshot_bytes", None)
+    st.session_state.setdefault("full_overlay_png", None)
 
     _render_sidebar()
 
@@ -235,6 +238,14 @@ def _render_settings_form() -> None:
                 "(Phase 8, informational only)."
             ),
         )
+        home_assistant_webhook_url = st.text_input(
+            "Home Assistant webhook URL (blank = disabled)",
+            value=str(defaults.home_assistant_webhook_url or ""),
+            help=(
+                "Notified with the check result (JSON POST) on each 'Run "
+                "orientation check now' (Phase 8, informational only)."
+            ),
+        )
 
         if st.form_submit_button("Apply settings"):
             new_config = StateMachineConfig(
@@ -264,6 +275,7 @@ def _render_settings_form() -> None:
                 # action (in the actions section) updates this value.
                 reference_delta_degrees=defaults.reference_delta_degrees,
                 orientation_history_path=orientation_history_path or None,
+                home_assistant_webhook_url=home_assistant_webhook_url or None,
             )
             # Keep app_config in sync with what was just applied, so a
             # subsequent "Save settings" persists these values rather than
@@ -291,6 +303,7 @@ def _render_settings_form() -> None:
                     drift_threshold_degrees=drift_threshold_degrees,
                     reference_delta_degrees=app_config.alignment.reference_delta_degrees,
                     orientation_history_path=orientation_history_path or None,
+                    home_assistant_webhook_url=home_assistant_webhook_url or None,
                 ),
             )
             _apply_settings(new_config, new_app_config)
@@ -521,7 +534,11 @@ def _render_orientation_compass(
             "file below if one is configured in settings."
         ),
     ):
-        check_result = machine.run_orientation_check()
+        on_check = None
+        webhook_url = machine_config.home_assistant_webhook_url if machine_config else None
+        if webhook_url:
+            on_check = home_assistant_webhook_notifier(webhook_url)
+        check_result = machine.run_orientation_check(on_check=on_check)
         if check_result is not None:
             tier = "red" if check_result.drift_detected else "green"
             st.markdown(
@@ -585,10 +602,20 @@ def _render_overlay_section(machine: StateMachine) -> None:
             "yellow=overlap) — expensive, computed on demand only."
         )
         if st.button("Compute full overlay (reproject)", disabled=guide_wcs is None):
-            _render_full_overlay(imager_image, imager_wcs, guide_path, guide_wcs)
+            _compute_full_overlay(imager_image, imager_wcs, guide_path, guide_wcs)
+
+        # Rendered unconditionally (not only right after the button click):
+        # this panel lives inside the auto-refreshing fragment, so without
+        # this the image would vanish on the very next refresh tick even
+        # though nothing actually changed — same st.session_state pattern
+        # as "Prepare snapshot" below.
+        overlay_png: bytes | None = st.session_state.get("full_overlay_png")
+        if overlay_png is not None:
+            st.caption("Last computed full overlay (click the button again to refresh):")
+            st.image(overlay_png)
 
 
-def _render_full_overlay(imager_image, imager_wcs, guide_path: Path | None, guide_wcs) -> None:
+def _compute_full_overlay(imager_image, imager_wcs, guide_path: Path | None, guide_wcs) -> None:
     if guide_path is None or not guide_path.exists():
         st.warning("No guide image yet.")
         return
@@ -611,9 +638,12 @@ def _render_full_overlay(imager_image, imager_wcs, guide_path: Path | None, guid
             fig = rendering.build_overlay_composite_figure(imager_image, reprojected)
         except Exception as exc:  # noqa: BLE001 — must not crash the fragment
             st.error(f"Full overlay failed: {exc}")
-        else:
-            st.pyplot(fig)
-            plt.close(fig)
+            return
+
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png")
+        plt.close(fig)
+        st.session_state["full_overlay_png"] = buf.getvalue()
 
 
 def _render_snapshot_export(
