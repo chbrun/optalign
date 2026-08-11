@@ -193,6 +193,25 @@ class StateMachine:
             return self._last_guide_fits_path
 
     @property
+    def imager_wcs(self) -> WCS | None:
+        """Cached imager WCS, for the Phase 8 overlay features (façade-computed
+        on demand — see ``geometry.overlay``/``geometry.reprojection`` — rather
+        than cached here, since unlike alignment/orientation it has no
+        bearing on ``state``)."""
+        with self._lock:
+            return self._imager_wcs
+
+    @property
+    def last_guide_wcs(self) -> WCS | None:
+        with self._lock:
+            return self._last_guide_wcs
+
+    @property
+    def last_guide_shape(self) -> tuple[int, int] | None:
+        with self._lock:
+            return self._last_guide_shape
+
+    @property
     def solve_log(self) -> list[SolveLogEntry]:
         """Snapshot of recent solve attempts, oldest first, bounded to the
         most recent :data:`_SOLVE_LOG_MAXLEN` entries."""

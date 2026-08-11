@@ -30,6 +30,11 @@ indi = ["pyindi-client>=2.1.4"]
 # also drags a full pyarrow build on platforms with no prebuilt wheel (e.g.
 # the FreeBSD CI runner), which is unnecessary weight for running tests.
 gui = ["streamlit>=1.30"]
+# Only geometry/reprojection.py imports reproject, and only the GUI's
+# on-demand "full overlay" button imports that module — same optional-extra
+# spirit as pyindi-client/streamlit above, kept separate since it's a heavy
+# dependency (scipy et al.) most users of the live loop never need.
+reproject = ["reproject>=0.13"]
 
 [dependency-groups]
 dev = [

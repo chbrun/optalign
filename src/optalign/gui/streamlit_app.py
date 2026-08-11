@@ -33,6 +33,7 @@ from optalign.config.settings import (
 from optalign.core.models import SolveLogEntry, State, StateMachineConfig
 from optalign.core.orientation_check import read_check_history
 from optalign.core.state_machine import StateMachine
+from optalign.geometry import overlay
 from optalign.geometry.alignment import AlignmentResult
 from optalign.gui import rendering
 from optalign.gui.snapshot import build_snapshot_zip
@@ -441,6 +442,8 @@ def _render_alignment_panel() -> None:
     else:
         st.info("No guide image yet.")
 
+    _render_overlay_section(machine)
+
     with st.expander(f"Solve log ({len(log)})"):
         if log:
             rows = [
@@ -529,6 +532,71 @@ def _render_orientation_compass(
                     st.dataframe(rows, hide_index=True)
                 else:
                     st.caption("No checks run yet.")
+
+
+def _render_overlay_section(machine: StateMachine) -> None:
+    """Phase 8 visual overlays — informational only. Collapsed by default
+    so they don't clutter the panel; the light overlay redraws every
+    refresh tick (cheap, no resampling), the full one only on button click
+    (real reprojection, deliberately not run automatically)."""
+    imager_wcs = machine.imager_wcs
+    guide_wcs = machine.last_guide_wcs
+    guide_shape = machine.last_guide_shape
+    imager_path = machine.last_imager_fits_path
+    guide_path = machine.last_guide_fits_path
+
+    if imager_wcs is None or imager_path is None or not imager_path.exists():
+        return
+
+    with st.expander("Imager view (guide footprint)", expanded=False):
+        try:
+            imager_image = fits.getdata(imager_path)
+        except Exception as exc:  # noqa: BLE001 — a corrupted FITS must not break the fragment
+            st.error(f"Could not read imager FITS: {exc}")
+            return
+
+        footprint = None
+        if guide_wcs is not None and guide_shape is not None:
+            footprint = overlay.guide_footprint_in_imager_frame(guide_wcs, guide_shape, imager_wcs)
+        fig = rendering.build_imager_overlay_figure(imager_image, footprint)
+        st.pyplot(fig)
+        plt.close(fig)
+
+        st.divider()
+        st.caption(
+            "Full pixel-accurate overlay (red=imager, green=guide, "
+            "yellow=overlap) — expensive, computed on demand only."
+        )
+        if st.button("Compute full overlay (reproject)", disabled=guide_wcs is None):
+            _render_full_overlay(imager_image, imager_wcs, guide_path, guide_wcs)
+
+
+def _render_full_overlay(imager_image, imager_wcs, guide_path: Path | None, guide_wcs) -> None:
+    if guide_path is None or not guide_path.exists():
+        st.warning("No guide image yet.")
+        return
+
+    try:
+        from optalign.geometry.reprojection import reproject_guide_onto_imager
+    except ImportError:
+        st.error(
+            "The 'reproject' package is not installed — run "
+            "`pip install optalign[reproject]` to enable the full overlay."
+        )
+        return
+
+    with st.spinner("Reprojecting guide frame onto imager frame..."):
+        try:
+            guide_image = fits.getdata(guide_path)
+            reprojected = reproject_guide_onto_imager(
+                guide_image, guide_wcs, imager_wcs, imager_image.shape
+            )
+            fig = rendering.build_overlay_composite_figure(imager_image, reprojected)
+        except Exception as exc:  # noqa: BLE001 — must not crash the fragment
+            st.error(f"Full overlay failed: {exc}")
+        else:
+            st.pyplot(fig)
+            plt.close(fig)
 
 
 def _render_snapshot_export(

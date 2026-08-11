@@ -11,14 +11,14 @@ iteration needed.
 
 ## Status
 
-Phases 0-7 done (solving, geometry, INDI acquisition, the alignment state
-machine, the Streamlit GUI, robustness/finishing touches, and CI/CD). See
-[`CLAUDE.md`](CLAUDE.md) for the full technical brief and development-phase
-plan, and `docs/manual_testing_session_*.md` for real hardware/simulator
-validation notes from each phase.
-
-Phase 8 (rotation-alignment diagnostics between the two trains) is planned
-but not yet started — see `CLAUDE.md` for the design.
+Phases 0-8 done (solving, geometry, INDI acquisition, the alignment state
+machine, the Streamlit GUI, robustness/finishing touches, CI/CD, and the
+rotation-alignment diagnostics between the two trains — position-angle
+delta, GUI compass, drift check mode with history, and both the light and
+full guide-footprint overlays). See [`CLAUDE.md`](CLAUDE.md) for the full
+technical brief and development-phase plan, and
+`docs/manual_testing_session_*.md` for real hardware/simulator validation
+notes from each phase.
 
 ## Requirements
 
@@ -30,16 +30,19 @@ but not yet started — see `CLAUDE.md` for the design.
 ## Installation
 
 ```bash
-pip install -e ".[gui,indi]"
+pip install -e ".[gui,indi,reproject]"
 ```
 
 - `[gui]` pulls in `streamlit` (and its `pyarrow` dependency), needed to run
   the app itself.
 - `[indi]` pulls in `pyindi-client`, needed for live acquisition.
+- `[reproject]` pulls in `reproject`, needed only for the GUI's on-demand
+  "full overlay" button (pixel-accurate guide-onto-imager reprojection);
+  the live loop and everything else works without it.
 
-Both are optional: the engine (solving/geometry/core) and its test suite
-need neither, e.g. for running the test suite on a machine with no INDI
-stack, or on a platform with no prebuilt `pyarrow` wheel.
+All three are optional: the engine (solving/geometry/core) and its test
+suite need none of them, e.g. for running the test suite on a machine with
+no INDI stack, or on a platform with no prebuilt `pyarrow` wheel.
 
 ## Configuration
 

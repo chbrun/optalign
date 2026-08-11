@@ -105,3 +105,69 @@ def build_compass_figure(drift_degrees: float | None, drift_threshold_degrees: f
     ax.axis("off")
     fig.tight_layout()
     return fig
+
+
+def build_imager_overlay_figure(image: np.ndarray, footprint: np.ndarray | None) -> Figure:
+    """Render the imager frame with the guide FOV footprint outlined.
+
+    Phase 8 "light" overlay. ``image`` is a 2D array as read from the
+    imager FITS (``(naxis2, naxis1)``, same convention as
+    :func:`build_guide_figure`). ``footprint`` is the ``(4, 2)`` array from
+    ``geometry.overlay.guide_footprint_in_imager_frame`` — drawn as a
+    closed polygon (no fill) in the imager's pixel frame, ``origin="lower"``
+    to match its 0-indexed convention.
+    """
+    fig, ax = plt.subplots()
+    vmin, vmax = np.percentile(image, [1.0, 99.5])
+    ax.imshow(image, origin="lower", cmap="gray", vmin=vmin, vmax=vmax)
+
+    if footprint is not None:
+        closed = np.vstack([footprint, footprint[0]])
+        ax.plot(closed[:, 0], closed[:, 1], color="lime", linewidth=2)
+        # Deliberately left auto-scaled (not clipped to the imager frame):
+        # the guide FOV is often *larger* than the imager's (shorter focal
+        # length — see config/example.yaml), so the footprint legitimately
+        # extends past the image, and that relative-size information is
+        # exactly what this overlay exists to show.
+
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.tight_layout()
+    return fig
+
+
+def build_overlay_composite_figure(
+    imager_image: np.ndarray, reprojected_guide: np.ndarray
+) -> Figure:
+    """Render the Phase 8 "full" verification overlay: red = imager, green =
+    reprojected guide, yellow = overlap.
+
+    Both arrays must already share the imager's pixel grid, i.e.
+    ``reprojected_guide`` is the output of
+    ``geometry.reprojection.reproject_guide_onto_imager`` called with the
+    imager's own WCS/shape — this function does no reprojection itself.
+    ``reprojected_guide`` is ``NaN`` outside the guide's footprint; those
+    pixels are treated as zero (no green contribution) rather than dropped.
+    """
+
+    def _normalize(data: np.ndarray) -> np.ndarray:
+        finite = data[np.isfinite(data)]
+        if finite.size == 0:
+            return np.zeros_like(data, dtype=float)
+        vmin, vmax = np.percentile(finite, [1.0, 99.5])
+        span = vmax - vmin
+        if span <= 0:
+            return np.zeros_like(data, dtype=float)
+        normalized = (np.nan_to_num(data, nan=vmin) - vmin) / span
+        return np.clip(normalized, 0.0, 1.0)
+
+    red = _normalize(imager_image)
+    green = _normalize(reprojected_guide)
+    rgb = np.dstack([red, green, np.zeros_like(red)])
+
+    fig, ax = plt.subplots()
+    ax.imshow(rgb, origin="lower")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.tight_layout()
+    return fig

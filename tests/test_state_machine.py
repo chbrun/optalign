@@ -891,3 +891,31 @@ def test_run_orientation_check_writes_history_when_path_configured(tmp_path):
 
     history = read_check_history(history_path)
     assert len(history) == 2
+
+
+def test_wcs_properties_none_before_any_solve(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.imager_wcs is None
+    assert machine.last_guide_wcs is None
+    assert machine.last_guide_shape is None
+
+
+def test_wcs_properties_populated_after_solves(tmp_path):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("guide", naxis=(120, 90))
+    solver = FakeSolver()
+    imager_wcs = _wcs_a()
+    guide_wcs = _make_wcs(crval=(10.0, 20.0), crpix=(60.5, 45.5), pixel_scale_deg=1 / 3600)
+    solver.queue("imager", _success(imager_wcs, 10.0, 20.0))
+    solver.queue("guide", _success(guide_wcs, 10.0, 20.0))
+    machine = StateMachine(acquisition=acquisition, config=_config(), solve_fn=solver)
+
+    machine.request_imager_solve()
+    machine._run_guide_iteration()
+
+    assert machine.imager_wcs is imager_wcs
+    assert machine.last_guide_wcs is guide_wcs
+    assert machine.last_guide_shape == (120, 90)

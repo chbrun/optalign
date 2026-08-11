@@ -11,7 +11,13 @@ import pytest
 from matplotlib.figure import Figure
 
 from optalign.geometry.alignment import AlignmentResult
-from optalign.gui.rendering import build_compass_figure, build_guide_figure, tolerance_tier
+from optalign.gui.rendering import (
+    build_compass_figure,
+    build_guide_figure,
+    build_imager_overlay_figure,
+    build_overlay_composite_figure,
+    tolerance_tier,
+)
 
 
 def _alignment(distance_arcmin: float) -> AlignmentResult:
@@ -111,3 +117,52 @@ def test_build_compass_figure_color_matches_tolerance_tier(
     fig = build_compass_figure(drift_degrees, drift_threshold_degrees=threshold)
 
     assert fig.axes[0].title.get_color() == expected_color
+
+
+def test_build_imager_overlay_figure_without_footprint_has_no_polygon():
+    image = np.random.default_rng(0).integers(0, 1000, size=(80, 100)).astype(np.uint16)
+
+    fig = build_imager_overlay_figure(image, None)
+
+    ax = fig.axes[0]
+    assert len(ax.images) == 1
+    assert len(ax.lines) == 0
+
+
+def test_build_imager_overlay_figure_with_footprint_draws_closed_polygon():
+    image = np.random.default_rng(0).integers(0, 1000, size=(80, 100)).astype(np.uint16)
+    footprint = np.array([[10, 10], [90, 10], [90, 70], [10, 70]])
+
+    fig = build_imager_overlay_figure(image, footprint)
+
+    ax = fig.axes[0]
+    assert len(ax.lines) == 1
+    line = ax.lines[0]
+    xdata, ydata = line.get_xdata(), line.get_ydata()
+    # 4 corners + repeated first point closes the polygon.
+    assert len(xdata) == 5
+    assert (xdata[0], ydata[0]) == (xdata[-1], ydata[-1])
+
+
+def test_build_overlay_composite_figure_shape_and_range():
+    imager_image = np.random.default_rng(0).uniform(0, 1000, size=(80, 100))
+    reprojected_guide = np.random.default_rng(1).uniform(0, 1000, size=(80, 100))
+    reprojected_guide[0, 0] = np.nan  # outside-footprint pixel
+
+    fig = build_overlay_composite_figure(imager_image, reprojected_guide)
+
+    ax = fig.axes[0]
+    rgb = ax.images[0].get_array()
+    assert rgb.shape == (80, 100, 3)
+    assert np.all(rgb >= 0.0) and np.all(rgb <= 1.0)
+    assert np.all(rgb[:, :, 2] == 0.0)  # blue channel unused
+
+
+def test_build_overlay_composite_figure_all_nan_guide_does_not_crash():
+    imager_image = np.random.default_rng(0).uniform(0, 1000, size=(20, 20))
+    reprojected_guide = np.full((20, 20), np.nan)
+
+    fig = build_overlay_composite_figure(imager_image, reprojected_guide)
+
+    rgb = fig.axes[0].images[0].get_array()
+    assert np.all(rgb[:, :, 1] == 0.0)  # no green contribution anywhere
