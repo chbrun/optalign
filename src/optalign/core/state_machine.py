@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 from astropy.io import fits
@@ -25,6 +26,7 @@ from optalign.core.models import (
     State,
     StateMachineConfig,
 )
+from optalign.core.orientation_check import CheckResult, append_check_history, run_check
 from optalign.geometry.alignment import (
     AlignmentResult,
     OrientationResult,
@@ -135,6 +137,40 @@ class StateMachine:
                 return None
             self._reference_delta_degrees = self._last_orientation.delta_degrees
             return self._reference_delta_degrees
+
+    def run_orientation_check(
+        self, *, on_check: Callable[[CheckResult], None] | None = None
+    ) -> CheckResult | None:
+        """Run one rotation-drift diagnostic ("check" mode, Phase 8.3).
+
+        Manually triggered (by a façade action, e.g. a GUI button) rather
+        than run automatically on every guide-loop tick — this may write to
+        disk (:data:`StateMachineConfig.orientation_history_path`), which we
+        don't want happening every ``refresh_interval_s`` from the
+        background guide thread.
+
+        Returns ``None`` if no orientation has been computed yet (no
+        imager+guide WCS pair cached). ``on_check`` is the integration point
+        for a future notifier (e.g. Home Assistant) — not implemented here,
+        just invoked with the result if provided.
+        """
+        with self._lock:
+            orientation = self._last_orientation
+            reference = self._reference_delta_degrees
+
+        if orientation is None:
+            return None
+
+        result = run_check(
+            orientation,
+            reference_delta_degrees=reference,
+            threshold_degrees=self._config.drift_threshold_degrees,
+        )
+        if self._config.orientation_history_path is not None:
+            append_check_history(result, self._config.orientation_history_path)
+        if on_check is not None:
+            on_check(result)
+        return result
 
     @property
     def last_error_message(self) -> str | None:

@@ -31,6 +31,7 @@ from optalign.config.settings import (
     save_config,
 )
 from optalign.core.models import SolveLogEntry, State, StateMachineConfig
+from optalign.core.orientation_check import read_check_history
 from optalign.core.state_machine import StateMachine
 from optalign.geometry.alignment import AlignmentResult
 from optalign.gui import rendering
@@ -221,6 +222,14 @@ def _render_settings_form() -> None:
                 "accuracy. Controls when the rotation compass turns orange/red."
             ),
         )
+        orientation_history_path = st.text_input(
+            "Rotation check history file (blank = disabled)",
+            value=str(defaults.orientation_history_path or ""),
+            help=(
+                "JSONL log appended to by 'Run orientation check now' "
+                "(Phase 8, informational only)."
+            ),
+        )
 
         if st.form_submit_button("Apply settings"):
             new_config = StateMachineConfig(
@@ -249,6 +258,7 @@ def _render_settings_form() -> None:
                 # Not a form field: only the "Set orientation reference"
                 # action (in the actions section) updates this value.
                 reference_delta_degrees=defaults.reference_delta_degrees,
+                orientation_history_path=orientation_history_path or None,
             )
             # Keep app_config in sync with what was just applied, so a
             # subsequent "Save settings" persists these values rather than
@@ -275,6 +285,7 @@ def _render_settings_form() -> None:
                     guide_solve_radius_hint_deg=app_config.alignment.guide_solve_radius_hint_deg,
                     drift_threshold_degrees=drift_threshold_degrees,
                     reference_delta_degrees=app_config.alignment.reference_delta_degrees,
+                    orientation_history_path=orientation_history_path or None,
                 ),
             )
             _apply_settings(new_config, new_app_config)
@@ -481,6 +492,43 @@ def _render_orientation_compass(
         )
         st.pyplot(compass_fig)
         plt.close(compass_fig)
+
+        if st.button(
+            "Run orientation check now",
+            help=(
+                "Records a timestamped drift-vs-reference diagnostic "
+                "(Phase 8.3, informational only) — logged to the history "
+                "file below if one is configured in settings."
+            ),
+        ):
+            check_result = machine.run_orientation_check()
+            if check_result is not None:
+                tier = "red" if check_result.drift_detected else "green"
+                st.markdown(
+                    f":{tier}[drift {check_result.drift_degrees:+.1f}° "
+                    f"(threshold {check_result.threshold_degrees:.1f}°)]"
+                )
+
+        history_path = machine_config.orientation_history_path if machine_config else None
+        if history_path:
+            history = read_check_history(history_path)
+            with st.expander(f"Orientation check history ({len(history)})"):
+                if history:
+                    rows = [
+                        {
+                            "time": time.strftime(
+                                "%Y-%m-%d %H:%M:%S", time.localtime(entry.timestamp)
+                            ),
+                            "drift_deg": round(entry.drift_degrees, 2),
+                            "threshold_deg": round(entry.threshold_degrees, 2),
+                            "drift_detected": "yes" if entry.drift_detected else "no",
+                            "flip_detected": "yes" if entry.flip_detected else "no",
+                        }
+                        for entry in reversed(history)
+                    ]
+                    st.dataframe(rows, hide_index=True)
+                else:
+                    st.caption("No checks run yet.")
 
 
 def _render_snapshot_export(

@@ -70,6 +70,9 @@ alignment:
   # Rotation delta (degrees) recorded as the "aligned" baseline via the
   # GUI's "Set orientation reference" button. Omit to target zero delta.
   # reference_delta_degrees: 0.0
+  # JSONL history log for the "Run orientation check now" diagnostic
+  # (core.orientation_check). Omit to disable history logging.
+  # orientation_history_path: /tmp/optalign/orientation_history.jsonl
 
 storage:
   # Folder for temporary FITS captured during acquisition (auto-cleaned).

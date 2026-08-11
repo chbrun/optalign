@@ -55,6 +55,7 @@ alignment:
   guide_solve_radius_hint_deg: 2.0
   drift_threshold_degrees: 1.5
   reference_delta_degrees: 42.0
+  orientation_history_path: /tmp/optalign/orientation_history.jsonl
 
 storage:
   temp_fits_dir: /tmp/optalign
@@ -131,6 +132,7 @@ def test_load_config_valid_full_yaml(tmp_path):
     assert cfg.alignment.guide_solve_radius_hint_deg == pytest.approx(2.0)
     assert cfg.alignment.drift_threshold_degrees == pytest.approx(1.5)
     assert cfg.alignment.reference_delta_degrees == pytest.approx(42.0)
+    assert cfg.alignment.orientation_history_path == "/tmp/optalign/orientation_history.jsonl"
 
     assert cfg.temp_fits_dir == Path("/tmp/optalign")
 
@@ -147,6 +149,7 @@ def test_load_config_valid_full_yaml(tmp_path):
         guide_solve_radius_hint_deg=2.0,
         drift_threshold_degrees=1.5,
         reference_delta_degrees=42.0,
+        orientation_history_path="/tmp/optalign/orientation_history.jsonl",
     )
 
 
@@ -163,6 +166,7 @@ def test_load_config_missing_optional_fields_use_defaults(tmp_path):
     assert cfg.alignment.guide_solve_radius_hint_deg is None
     assert cfg.alignment.drift_threshold_degrees == pytest.approx(2.0)
     assert cfg.alignment.reference_delta_degrees is None
+    assert cfg.alignment.orientation_history_path is None
 
 
 @pytest.mark.parametrize(

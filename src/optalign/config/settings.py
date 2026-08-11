@@ -75,6 +75,9 @@ class AlignmentConfig:
     # requiring every existing config to be updated (see CLAUDE.md Phase 8).
     drift_threshold_degrees: float = 2.0
     reference_delta_degrees: float | None = None
+    # Path to a JSONL history log of "check" runs (core.orientation_check).
+    # None disables history logging.
+    orientation_history_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,7 @@ class AppConfig:
             guide_solve_radius_hint_deg=self.alignment.guide_solve_radius_hint_deg,
             drift_threshold_degrees=self.alignment.drift_threshold_degrees,
             reference_delta_degrees=self.alignment.reference_delta_degrees,
+            orientation_history_path=self.alignment.orientation_history_path,
         )
 
 
@@ -172,6 +176,7 @@ def save_config(app_config: AppConfig, path: str | Path) -> None:
             "guide_solve_radius_hint_deg": app_config.alignment.guide_solve_radius_hint_deg,
             "drift_threshold_degrees": app_config.alignment.drift_threshold_degrees,
             "reference_delta_degrees": app_config.alignment.reference_delta_degrees,
+            "orientation_history_path": app_config.alignment.orientation_history_path,
         },
         "storage": {
             "temp_fits_dir": str(app_config.temp_fits_dir),
@@ -215,6 +220,7 @@ def _build_app_config(data: dict[str, Any]) -> AppConfig:
         ),
         drift_threshold_degrees=float(alignment_data.get("drift_threshold_degrees", 2.0)),
         reference_delta_degrees=_optional_float(alignment_data.get("reference_delta_degrees")),
+        orientation_history_path=alignment_data.get("orientation_history_path"),
     )
     temp_fits_dir = Path(_require(storage_data, "temp_fits_dir", "storage"))
 

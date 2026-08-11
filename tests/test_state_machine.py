@@ -24,6 +24,7 @@ from astropy.wcs import WCS
 from optalign.acquisition.models import CaptureResult, CaptureSettings
 from optalign.core import state_machine
 from optalign.core.models import StateMachineConfig
+from optalign.core.orientation_check import CheckResult, read_check_history
 from optalign.core.state_machine import State, StateMachine
 from optalign.solving.models import SolveResult
 
@@ -820,3 +821,73 @@ def test_reference_delta_degrees_seeded_from_config(tmp_path):
         solve_fn=FakeSolver(),
     )
     assert machine.reference_delta_degrees == pytest.approx(12.5)
+
+
+def test_run_orientation_check_returns_none_without_orientation(tmp_path):
+    machine = StateMachine(
+        acquisition=FakeAcquisition(tmp_path), config=_config(), solve_fn=FakeSolver()
+    )
+    assert machine.run_orientation_check() is None
+
+
+def _machine_with_orientation(tmp_path, *, rotation_deg=30.0, **config_overrides):
+    acquisition = FakeAcquisition(tmp_path)
+    acquisition.queue_capture("imager")
+    acquisition.queue_capture("guide")
+    solver = FakeSolver()
+    imager_wcs = _wcs_a()
+    guide_wcs = _make_wcs(
+        crval=(10.0, 20.0), crpix=(50.5, 40.5), pixel_scale_deg=1 / 3600, rotation_deg=rotation_deg
+    )
+    solver.queue("imager", _success(imager_wcs, 10.0, 20.0))
+    solver.queue("guide", _success(guide_wcs, 10.0, 20.0))
+    machine = StateMachine(
+        acquisition=acquisition, config=_config(**config_overrides), solve_fn=solver
+    )
+    machine.request_imager_solve()
+    machine._run_guide_iteration()
+    return machine
+
+
+def test_run_orientation_check_uses_last_orientation_and_reference(tmp_path):
+    machine = _machine_with_orientation(tmp_path, rotation_deg=30.0, drift_threshold_degrees=5.0)
+    machine.set_orientation_reference()  # reference now 30.0, drift -> 0
+
+    result = machine.run_orientation_check()
+
+    assert isinstance(result, CheckResult)
+    assert result.delta_degrees == pytest.approx(30.0)
+    assert result.reference_delta_degrees == pytest.approx(30.0)
+    assert result.drift_degrees == pytest.approx(0.0, abs=1e-9)
+    assert result.threshold_degrees == pytest.approx(5.0)
+    assert result.drift_detected is False
+
+
+def test_run_orientation_check_invokes_on_check_callback(tmp_path):
+    machine = _machine_with_orientation(tmp_path)
+    received: list[CheckResult] = []
+
+    result = machine.run_orientation_check(on_check=received.append)
+
+    assert received == [result]
+
+
+def test_run_orientation_check_does_not_write_history_without_configured_path(tmp_path):
+    machine = _machine_with_orientation(tmp_path)
+
+    machine.run_orientation_check()
+
+    assert not (tmp_path / "history.jsonl").exists()
+
+
+def test_run_orientation_check_writes_history_when_path_configured(tmp_path):
+    history_path = tmp_path / "history.jsonl"
+    machine = _machine_with_orientation(
+        tmp_path, orientation_history_path=str(history_path)
+    )
+
+    machine.run_orientation_check()
+    machine.run_orientation_check()
+
+    history = read_check_history(history_path)
+    assert len(history) == 2
